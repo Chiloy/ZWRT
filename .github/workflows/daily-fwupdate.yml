@@ -88,7 +88,9 @@ jobs:
           python3 .github/scripts/patch-iptv-igmp-interface.py
           grep -q 'ctx.igmp_ifname' package/zte/zte-iptv-msd/src/zte_iptv_msd.c
           grep -q 'FCC RTCP rx group=' package/zte/zte-iptv-msd/src/zte_iptv_msd.c
-          grep -q 'h->fcc_cli_port = (uint16_t)(base_port + 1U)' package/zte/zte-iptv-msd/src/zte_iptv_msd.c
+          grep -q 'fcc-port must be media or signal' package/zte/zte-iptv-msd/src/zte_iptv_msd.c
+          grep -q 'fcc-route must be bound or default' package/zte/zte-iptv-msd/src/zte_iptv_msd.c
+          grep -q 'FCC request group=' package/zte/zte-iptv-msd/src/zte_iptv_msd.c
           grep -q 'igmp_iface' package/zte/zte-iptv-msd/files/zte-iptv-msd.init
           grep -q "option igmp_iface 'zte_iptv_wan'" package/zte/zte-iptv-msd/files/zte-iptv-msd.config
           grep -q "option igmp_version '2'" package/zte/zte-iptv-msd/files/zte-iptv-msd.config
