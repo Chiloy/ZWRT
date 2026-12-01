@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: daily-fwupdate-${{ github.ref }}
@@ -18,8 +18,19 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
-      - name: Checkout ZWRT
+      - name: Sync fork from fxfall/ZWRT
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --method POST \
+            "repos/${GITHUB_REPOSITORY}/merge-upstream" \
+            -f branch=master \
+            --jq '.message'
+
+      - name: Checkout updated fork
         uses: actions/checkout@v4
+        with:
+          ref: master
 
       - name: Install build dependencies
         run: |
