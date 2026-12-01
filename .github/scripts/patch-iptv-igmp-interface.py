@@ -101,6 +101,16 @@ c = replace_once(
     "FCC RTCP response diagnostic log",
 )
 
+# Match rtp2httpd's Telecom FCC request: its FCI client-port field is populated
+# from the signal/RTCP socket (the odd port in the media/signal pair), not the
+# RTP media socket (the even port).
+c = replace_once(
+    c,
+    "\th->fcc_cli_port = base_port;",
+    "\th->fcc_cli_port = (uint16_t)(base_port + 1U);",
+    "FCC request client signal port",
+)
+
 join_helper = '''static int hub_join_igmp_control(struct channel_hub *h)
 {
 	struct ip_mreqn mr;
