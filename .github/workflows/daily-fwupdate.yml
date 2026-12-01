@@ -31,6 +31,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: master
+          fetch-depth: 0
 
       - name: Install build dependencies
         run: |
@@ -101,6 +102,41 @@ jobs:
           EOF
           chmod 0755 files/etc/uci-defaults/zz-carbon-default
 
+      - name: Set fwupdate repository for this build
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          config = Path('package/utils/fwupdate/files/fwupdate.config')
+          source = Path('package/utils/fwupdate/files/fwupdate.uc')
+          config_text = config.read_text()
+          source_text = source.read_text()
+          new_repo = "Chiloy/ZWRT"
+          config_text, config_count = re.subn(
+              r"(?m)^(\s*option repo )'[^']*'$",
+              lambda m: f"{m.group(1)}'{new_repo}'", config_text, count=1)
+          source_text, source_count = re.subn(
+              r"(?m)^const DEFAULT_REPO = '[^']*';$",
+              f"const DEFAULT_REPO = '{new_repo}';", source_text, count=1)
+          assert config_count == 1 and source_count == 1
+          config.write_text(config_text)
+          source.write_text(source_text)
+          PY
+          mkdir -p files/etc/uci-defaults
+          cat > files/etc/uci-defaults/zz-fwupdate-repo <<'EOF'
+          #!/bin/sh
+          current="$(uci -q get fwupdate.main.repo)"
+          case "$current" in
+            ''|cnjn/immortalwrt)
+              uci -q set fwupdate.main.repo=Chiloy/ZWRT
+              uci -q commit fwupdate
+              ;;
+          esac
+          exit 0
+          EOF
+          chmod 0755 files/etc/uci-defaults/zz-fwupdate-repo
+
       - name: Compile firmware from local configuration
         run: make -j"$(nproc)" V=s
 
@@ -124,3 +160,31 @@ jobs:
           path: artifacts/*
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish latest release for fwupdate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          revision="$(./scripts/getver.sh)"
+          case "$revision" in
+            r[0-9]*-[0-9a-f]*) ;;
+            *) echo "Unexpected firmware revision: $revision" >&2; exit 1 ;;
+          esac
+          image="$(find bin/targets/zte/zx279133 -maxdepth 1 -type f -name '*f7005mv3*sysupgrade.bin' -print -quit)"
+          test -n "$image"
+          asset="f7005mv3-sysupgrade-${revision}.bin"
+          cp "$image" "$asset"
+          sha256sum "$asset" > "${asset}.sha256"
+          tag="f7005mv3-${revision}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          gh release create "$tag" "$asset" "${asset}.sha256" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$(git rev-parse HEAD)" \
+            --title "F7005MV3 ${revision}" \
+            --notes "Daily build from the synced master branch. Firmware revision: ${revision}." \
+            --latest
+          digest="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${tag}" \
+            --jq '.assets[] | select(.name | endswith(".bin")) | .digest')"
+          case "$digest" in
+            sha256:????????????????????????????????????????????????????????????????) ;;
+            *) echo "GitHub did not return a firmware SHA-256 asset digest" >&2; exit 1 ;;
+          esac
