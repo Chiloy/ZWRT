@@ -1,4 +1,4 @@
-name: Daily luci-app-fwupdate build
+name: Daily F7005MV3 firmware build
 
 on:
   schedule:
@@ -16,7 +16,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 360
     steps:
       - name: Sync fork from fxfall/ZWRT
         env:
@@ -48,33 +48,79 @@ jobs:
           restore-keys: |
             zwrt-downloads-${{ runner.os }}-
 
-      - name: Update LuCI feed
-        run: ./scripts/feeds update luci
-
-      - name: Configure F7005MV3 build target
+      - name: Update and install feeds
         run: |
-          cat > .config <<'EOF'
-          CONFIG_TARGET_zte=y
-          CONFIG_TARGET_zte_zx279133=y
-          CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005mv3=y
-          CONFIG_PACKAGE_luci-app-fwupdate=y
-          EOF
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Fetch Carbon theme
+        run: |
+          mkdir -p package/utils/luci-theme-carbon
+          curl -fL --retry 3 --retry-delay 5 \
+            https://api.github.com/repos/mrjoechen/luci-theme-carbon/tarball/main \
+            | tar -xz -C package/utils/luci-theme-carbon --strip-components=1
+          test -f package/utils/luci-theme-carbon/Makefile
+
+      - name: Apply local F7005MV3 configuration
+        run: |
+          cp .github/configs/f7005mv3.config .config
+          python3 - <<'PY'
+          from pathlib import Path
+
+          config = Path('.config')
+          lines = config.read_text().splitlines()
+          excluded = {'rtp2httpd', 'luci-app-rtp2httpd', 'luci-theme-carbon'}
+          lines = [line for line in lines if not any(
+              line.startswith(f'CONFIG_PACKAGE_{name}=') or
+              line.startswith(f'# CONFIG_PACKAGE_{name} is not set')
+              for name in excluded
+          )]
+          lines.extend([
+              '# CONFIG_PACKAGE_rtp2httpd is not set',
+              '# CONFIG_PACKAGE_luci-app-rtp2httpd is not set',
+              'CONFIG_PACKAGE_luci-theme-carbon=y',
+          ])
+          config.write_text('\n'.join(lines) + '\n')
+          PY
           make defconfig
+          grep -qx 'CONFIG_PACKAGE_luci-app-fwupdate=y' .config
+          grep -qx 'CONFIG_PACKAGE_luci-app-homeproxy=y' .config
+          grep -qx 'CONFIG_PACKAGE_luci-theme-carbon=y' .config
+          ! grep -qx 'CONFIG_PACKAGE_rtp2httpd=y' .config
+          ! grep -qx 'CONFIG_PACKAGE_luci-app-rtp2httpd=y' .config
 
-      - name: Compile luci-app-fwupdate
-        run: make package/utils/luci-app-fwupdate/compile -j"$(nproc)" V=s
+      - name: Make Carbon the default theme in the firmware
+        run: |
+          mkdir -p files/etc/uci-defaults
+          cat > files/etc/uci-defaults/zz-carbon-default <<'EOF'
+          #!/bin/sh
+          uci -q set luci.themes.Carbon=/luci-static/carbon
+          uci -q set luci.main.mediaurlbase=/luci-static/carbon
+          uci -q commit luci
+          exit 0
+          EOF
+          chmod 0755 files/etc/uci-defaults/zz-carbon-default
 
-      - name: Collect package artifacts
+      - name: Compile firmware from local configuration
+        run: make -j"$(nproc)" V=s
+
+      - name: Collect firmware and package artifacts
         run: |
           mkdir -p artifacts
-          find bin/packages -type f \( -name 'luci-app-fwupdate*.apk' -o -name 'luci-app-fwupdate*.ipk' \) \
+          find bin/targets/zte/zx279133 -maxdepth 1 -type f -name '*f7005mv3*sysupgrade*' \
             -exec cp -v {} artifacts/ \;
-          test -n "$(find artifacts -maxdepth 1 -type f | head -n 1)"
+          find bin/packages -type f \( -name 'luci-app-fwupdate*.apk' \
+            -o -name 'luci-app-homeproxy*.apk' -o -name 'luci-theme-carbon*.apk' \) \
+            -exec cp -v {} artifacts/ \;
+          test -n "$(find artifacts -maxdepth 1 -name '*f7005mv3*sysupgrade*' -print -quit)"
+          test -n "$(find artifacts -maxdepth 1 -name 'luci-app-fwupdate*' -print -quit)"
+          test -n "$(find artifacts -maxdepth 1 -name 'luci-app-homeproxy*' -print -quit)"
+          test -n "$(find artifacts -maxdepth 1 -name 'luci-theme-carbon*' -print -quit)"
 
-      - name: Upload package artifact
+      - name: Upload firmware and packages
         uses: actions/upload-artifact@v4
         with:
-          name: luci-app-fwupdate-${{ github.run_number }}
+          name: f7005mv3-firmware-${{ github.run_number }}
           path: artifacts/*
           if-no-files-found: error
           retention-days: 30
