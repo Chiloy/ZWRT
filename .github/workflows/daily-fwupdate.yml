@@ -83,6 +83,14 @@ jobs:
           source.write_text(content)
           PY
 
+      - name: Patch IPTV IGMP membership interface for this build
+        run: |
+          python3 .github/scripts/patch-iptv-igmp-interface.py
+          grep -q 'ctx.igmp_ifname' package/zte/zte-iptv-msd/src/zte_iptv_msd.c
+          grep -q 'igmp_iface' package/zte/zte-iptv-msd/files/zte-iptv-msd.init
+          grep -q "option igmp_iface 'zte_iptv_wan'" package/zte/zte-iptv-msd/files/zte-iptv-msd.config
+          grep -q "option igmp_version '2'" package/zte/zte-iptv-msd/files/zte-iptv-msd.config
+
       - name: Apply local F7005MV3 configuration
         run: |
           cp .github/configs/f7005mv3.config .config
