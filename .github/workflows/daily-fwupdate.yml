@@ -62,6 +62,27 @@ jobs:
             | tar -xz -C package/utils/luci-theme-carbon --strip-components=1
           test -f package/utils/luci-theme-carbon/Makefile
 
+      - name: Add HomeProxy country URLTest sync for this build
+        run: |
+          homeproxy=feeds/luci/applications/luci-app-homeproxy
+          mkdir -p "$homeproxy/root/usr/sbin"
+          install -m 0755 .github/scripts/homeproxy-region-sync.sh \
+            "$homeproxy/root/usr/sbin/homeproxy-region-sync"
+          python3 - <<'PY'
+          from pathlib import Path
+
+          source = Path('feeds/luci/applications/luci-app-homeproxy/root/etc/homeproxy/scripts/update_subscriptions.uc')
+          content = source.read_text()
+          anchor = "\tuci.commit(uciconfig);\n\n\tlet need_restart = (via_proxy !== '1');"
+          assert content.count(anchor) == 1, 'HomeProxy subscription updater changed upstream'
+          content = content.replace(anchor,
+              "\tuci.commit(uciconfig);\n\n"
+              "\tif (system('/usr/sbin/homeproxy-region-sync') != 0)\n"
+              "\t\tlog('Failed to synchronize country URLTest groups.');\n\n"
+              "\tlet need_restart = (via_proxy !== '1');")
+          source.write_text(content)
+          PY
+
       - name: Apply local F7005MV3 configuration
         run: |
           cp .github/configs/f7005mv3.config .config
@@ -86,6 +107,9 @@ jobs:
           make defconfig
           grep -qx 'CONFIG_PACKAGE_luci-app-fwupdate=y' .config
           grep -qx 'CONFIG_PACKAGE_luci-app-homeproxy=y' .config
+          grep -qx 'CONFIG_PACKAGE_luci-app-wol=y' .config
+          grep -qx 'CONFIG_PACKAGE_luci-i18n-wol-zh-cn=y' .config
+          grep -qx 'CONFIG_PACKAGE_etherwake=y' .config
           grep -qx 'CONFIG_PACKAGE_luci-theme-carbon=y' .config
           ! grep -qx 'CONFIG_PACKAGE_rtp2httpd=y' .config
           ! grep -qx 'CONFIG_PACKAGE_luci-app-rtp2httpd=y' .config
@@ -101,6 +125,19 @@ jobs:
           exit 0
           EOF
           chmod 0755 files/etc/uci-defaults/zz-carbon-default
+
+      - name: Create HTTP playlist directory on boot
+        run: |
+          mkdir -p files/etc/uci-defaults
+          cat > files/etc/uci-defaults/zz-iptv-http-dir <<'EOF'
+          #!/bin/sh
+          mkdir -p /www/iptv
+          chmod 0755 /www/iptv
+          grep -qxF '/www/iptv/' /etc/sysupgrade.conf 2>/dev/null || \
+            echo '/www/iptv/' >> /etc/sysupgrade.conf
+          exit 0
+          EOF
+          chmod 0755 files/etc/uci-defaults/zz-iptv-http-dir
 
       - name: Set fwupdate repository for this build
         run: |
