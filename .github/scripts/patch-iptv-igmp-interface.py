@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Apply the local IGMP control-interface fix to zte-iptv-msd at build time."""
+"""Apply local zte-iptv-msd diagnostics and IGMP fixes at build time."""
 
 from pathlib import Path
 
@@ -71,6 +71,34 @@ c = replace_once(
     "\t       ctx.igmp_ifname[0] ? ctx.igmp_ifname : \"same\",\n"
     "\t       ctx.ucast_ifname[0] ? ctx.ucast_ifname : \"any\",",
     "IGMP startup log interface value",
+)
+
+# Keep FCC responses observable even when the server uses an FMT that this
+# client does not yet interpret. The bounded hex dump is enough to decode the
+# RTCP header and vendor FCI without flooding logs with a large UDP payload.
+c = replace_once(
+    c,
+    "\t\tuint8_t fmt = buf[0] & 0x1fU;\n\n\t\tif (fmt == 3U && n >= 20 && h->fcc_redirects < 3) {",
+    "\t\tuint8_t fmt = buf[0] & 0x1fU;\n"
+    "\t\tchar dump[3U * 128U + 1U];\n"
+    "\t\tchar group_ip[INET_ADDRSTRLEN], server_ip[INET_ADDRSTRLEN];\n"
+    "\t\tsize_t dump_len = (size_t)n < 128U ? (size_t)n : 128U;\n"
+    "\t\tchar *dump_p = dump;\n"
+    "\t\tfor (size_t j = 0; j < dump_len; j++)\n"
+    "\t\t\tdump_p += snprintf(dump_p, (size_t)(dump + sizeof(dump) - dump_p), \"%02x%s\",\n"
+    "\t\t\t\t\t  buf[j], j + 1U == dump_len ? \"\" : \" \");\n"
+    "\t\t*dump_p = '\\0';\n"
+    "\t\tuint16_t rtcp_words = (uint16_t)(((uint16_t)buf[2] << 8) | buf[3]);\n"
+    "\t\t(void)inet_ntop(AF_INET, &h->mcast_addr, group_ip, sizeof(group_ip));\n"
+    "\t\t(void)inet_ntop(AF_INET, &h->fcc_srv_addr, server_ip, sizeof(server_ip));\n"
+    "\t\tsyslog(LOG_NOTICE, \"FCC RTCP rx group=%s:%u server=%s:%u bytes=%zd version=%u padding=%u fmt=%u pt=%u rtcp_len=%u raw[0:%zu]=%s\",\n"
+    "\t\t       group_ip, (unsigned int)h->mcast_port,\n"
+    "\t\t       server_ip, (unsigned int)h->fcc_srv_port, n,\n"
+    "\t\t       (unsigned int)(buf[0] >> 6), (unsigned int)((buf[0] >> 5) & 1U),\n"
+    "\t\t       (unsigned int)fmt, (unsigned int)buf[1],\n"
+    "\t\t       (unsigned int)(rtcp_words + 1U) * 4U, dump_len, dump);\n\n"
+    "\t\tif (fmt == 3U && n >= 20 && h->fcc_redirects < 3) {",
+    "FCC RTCP response diagnostic log",
 )
 
 join_helper = '''static int hub_join_igmp_control(struct channel_hub *h)
