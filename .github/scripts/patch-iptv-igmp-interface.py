@@ -101,14 +101,137 @@ c = replace_once(
     "FCC RTCP response diagnostic log",
 )
 
-# Match rtp2httpd's Telecom FCC request: its FCI client-port field is populated
-# from the signal/RTCP socket (the odd port in the media/signal pair), not the
-# RTP media socket (the even port).
+c = replace_once(
+    c,
+    "\tuint16_t fcc_cli_port;\n",
+    "\tuint16_t fcc_cli_port;\n"
+    "\tuint8_t fcc_client_port_mode;\n"
+    "\tuint8_t fcc_request_repeats;\n"
+    "\tuint32_t fcc_wait_ms;\n"
+    "\tbool fcc_default_route;\n",
+    "runtime FCC experiment fields",
+)
+c = replace_once(
+    c,
+    "\t(void)sendto(h->fcc_rtcp_fd, pkt, sizeof(pkt), MSG_DONTWAIT,\n"
+    "\t\t     (struct sockaddr *)&dst, sizeof(dst));",
+    "\tfor (uint8_t i = 0; i < h->fcc_request_repeats; i++) {\n"
+    "\t\tssize_t sent = sendto(h->fcc_rtcp_fd, pkt, sizeof(pkt), MSG_DONTWAIT,\n"
+    "\t\t\t\t      (struct sockaddr *)&dst, sizeof(dst));\n"
+    "\t\tif (sent != (ssize_t)sizeof(pkt)) {\n"
+    "\t\t\tsyslog(LOG_WARNING, \"FCC request send failed group=%s:%u: %s\",\n"
+    "\t\t\t       inet_ntoa(h->mcast_addr), (unsigned int)h->mcast_port,\n"
+    "\t\t\t       sent < 0 ? strerror(errno) : \"short UDP send\");\n"
+    "\t\t\tbreak;\n"
+    "\t\t}\n"
+    "\t}",
+    "runtime FCC request repeat count",
+)
+c = replace_once(
+    c,
+    "\t\t\t.sin_addr = h->ctx->ucast_local_ip,",
+    "\t\t\t.sin_addr = h->fcc_default_route ? (struct in_addr){ .s_addr = htonl(INADDR_ANY) } :\n"
+    "\t\t\t\t\t\t\t\t      h->ctx->ucast_local_ip,",
+    "FCC route source bind selection",
+)
+c = replace_once(
+    c,
+    "\tif (h->ctx->ucast_ifname[0]) {",
+    "\tif (h->ctx->ucast_ifname[0] && !h->fcc_default_route) {",
+    "FCC route device bind selection",
+)
 c = replace_once(
     c,
     "\th->fcc_cli_port = base_port;",
-    "\th->fcc_cli_port = (uint16_t)(base_port + 1U);",
-    "FCC request client signal port",
+    "\th->fcc_cli_port = (uint16_t)(base_port + h->fcc_client_port_mode);",
+    "FCC request client port selection",
+)
+c = replace_once(
+    c,
+    "\th->fcc_fallback_ms = now + 450ULL;",
+    "\th->fcc_fallback_ms = now + h->fcc_wait_ms;",
+    "FCC configurable response wait",
+)
+c = replace_once(
+    c,
+    "\t\t\t\th->fcc_fallback_ms = mono_ms() + 450ULL;",
+    "\t\t\t\th->fcc_fallback_ms = mono_ms() + h->fcc_wait_ms;",
+    "FCC redirect response wait",
+)
+c = replace_once(
+    c,
+    "\tuint64_t now = mono_ms();\n\th->fcc_st = FCC_REQ_SENT;\n"
+    "\th->fcc_start_ms = now;\n\th->fcc_fallback_ms = now + h->fcc_wait_ms;\n"
+    "\thub_send_fcc_request(h);",
+    "\tuint64_t now = mono_ms();\n\th->fcc_st = FCC_REQ_SENT;\n"
+    "\th->fcc_start_ms = now;\n\th->fcc_fallback_ms = now + h->fcc_wait_ms;\n"
+    "\tchar group_ip[INET_ADDRSTRLEN], server_ip[INET_ADDRSTRLEN];\n"
+    "\t(void)inet_ntop(AF_INET, &h->mcast_addr, group_ip, sizeof(group_ip));\n"
+    "\t(void)inet_ntop(AF_INET, &h->fcc_srv_addr, server_ip, sizeof(server_ip));\n"
+    "\tsyslog(LOG_NOTICE, \"FCC request group=%s:%u server=%s:%u local_media=%u local_signal=%u advertised_port=%u route=%s repeats=%u wait_ms=%u\",\n"
+    "\t       group_ip, (unsigned int)h->mcast_port, server_ip, (unsigned int)h->fcc_srv_port,\n"
+    "\t       (unsigned int)base_port, (unsigned int)(base_port + 1U),\n"
+    "\t       (unsigned int)h->fcc_cli_port, h->fcc_default_route ? \"default\" : \"bound\",\n"
+    "\t       (unsigned int)h->fcc_request_repeats, (unsigned int)h->fcc_wait_ms);\n"
+    "\thub_send_fcc_request(h);",
+    "FCC request experiment diagnostic log",
+)
+c = replace_once(
+    c,
+    "\t\t\t\t\t     uint16_t fcc_port)",
+    "\t\t\t\t\t     uint16_t fcc_port,\n"
+    "\t\t\t\t\t     uint8_t fcc_port_mode, uint8_t fcc_repeats,\n"
+    "\t\t\t\t\t     uint32_t fcc_wait_ms, bool fcc_default_route)",
+    "FCC runtime option hub arguments",
+)
+c = replace_once(
+    c,
+    "\th->fcc_srv_port = fcc_port;",
+    "\th->fcc_srv_port = fcc_port;\n"
+    "\th->fcc_client_port_mode = fcc_port_mode;\n"
+    "\th->fcc_request_repeats = fcc_repeats;\n"
+    "\th->fcc_wait_ms = fcc_wait_ms;\n"
+    "\th->fcc_default_route = fcc_default_route;",
+    "FCC runtime option hub values",
+)
+c = replace_once(
+    c,
+    "\t\t\tchar fcc_q[96] = \"\";\n"
+    "\t\t\tif (extract_query_param(query, \"fcc\", fcc_q, sizeof(fcc_q)))\n"
+    "\t\t\t\t(void)parse_ip_port(fcc_q, &f_ip, &f_port);\n\t\t}\n",
+    "\t\t\tchar fcc_q[96] = \"\";\n"
+    "\t\t\tif (extract_query_param(query, \"fcc\", fcc_q, sizeof(fcc_q)))\n"
+    "\t\t\t\t(void)parse_ip_port(fcc_q, &f_ip, &f_port);\n\t\t}\n\n"
+    "\t\tuint8_t fcc_port_mode = 0, fcc_repeats = 1;\n"
+    "\t\tuint32_t fcc_wait_ms = 450;\n"
+    "\t\tbool fcc_default_route = false;\n"
+    "\t\tchar fcc_opt[32] = \"\";\n"
+    "\t\tif (extract_query_param(query, \"fcc-port\", fcc_opt, sizeof(fcc_opt))) {\n"
+    "\t\t\tif (strcmp(fcc_opt, \"signal\") == 0) fcc_port_mode = 1;\n"
+    "\t\t\telse if (strcmp(fcc_opt, \"media\") != 0) { send_http_error(c, 400, \"fcc-port must be media or signal\\n\"); return; }\n"
+    "\t\t}\n"
+    "\t\tif (extract_query_param(query, \"fcc-retry\", fcc_opt, sizeof(fcc_opt))) {\n"
+    "\t\t\tlong value = strtol(fcc_opt, NULL, 10);\n"
+    "\t\t\tif (value < 1 || value > 3) { send_http_error(c, 400, \"fcc-retry must be 1..3\\n\"); return; }\n"
+    "\t\t\tfcc_repeats = (uint8_t)value;\n"
+    "\t\t}\n"
+    "\t\tif (extract_query_param(query, \"fcc-wait-ms\", fcc_opt, sizeof(fcc_opt))) {\n"
+    "\t\t\tlong value = strtol(fcc_opt, NULL, 10);\n"
+    "\t\t\tif (value < 250 || value > 2000) { send_http_error(c, 400, \"fcc-wait-ms must be 250..2000\\n\"); return; }\n"
+    "\t\t\tfcc_wait_ms = (uint32_t)value;\n"
+    "\t\t}\n"
+    "\t\tif (extract_query_param(query, \"fcc-route\", fcc_opt, sizeof(fcc_opt))) {\n"
+    "\t\t\tif (strcmp(fcc_opt, \"default\") == 0) fcc_default_route = true;\n"
+    "\t\t\telse if (strcmp(fcc_opt, \"bound\") != 0) { send_http_error(c, 400, \"fcc-route must be bound or default\\n\"); return; }\n"
+    "\t\t}\n",
+    "FCC URL experiment parameters",
+)
+c = replace_once(
+    c,
+    "\t\tstruct channel_hub *h = get_or_create_hub(c->ctx, m_ip, m_port, f_ip, f_port);",
+    "\t\tstruct channel_hub *h = get_or_create_hub(c->ctx, m_ip, m_port, f_ip, f_port,\n"
+    "\t\t\t\t\t\t\t\t fcc_port_mode, fcc_repeats, fcc_wait_ms, fcc_default_route);",
+    "FCC URL experiment values to hub",
 )
 
 join_helper = '''static int hub_join_igmp_control(struct channel_hub *h)
