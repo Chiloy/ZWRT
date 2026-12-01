@@ -76,10 +76,11 @@ c = replace_once(
 # Keep FCC responses observable even when the server uses an FMT that this
 # client does not yet interpret. The bounded hex dump is enough to decode the
 # RTCP header and vendor FCI without flooding logs with a large UDP payload.
-c = replace_once(
-    c,
-    "\t\tuint8_t fmt = buf[0] & 0x1fU;\n\n\t\tif (fmt == 3U && n >= 20 && h->fcc_redirects < 3) {",
-    "\t\tuint8_t fmt = buf[0] & 0x1fU;\n"
+if "FCC RTCP rx group=%s:%u server=%s:%u" not in c:
+    c = replace_once(
+        c,
+        "\t\tuint8_t fmt = buf[0] & 0x1fU;\n\n\t\tif (fmt == 3U && n >= 20 && h->fcc_redirects < 3) {",
+        "\t\tuint8_t fmt = buf[0] & 0x1fU;\n"
     "\t\tchar dump[3U * 128U + 1U];\n"
     "\t\tchar group_ip[INET_ADDRSTRLEN], server_ip[INET_ADDRSTRLEN];\n"
     "\t\tsize_t dump_len = (size_t)n < 128U ? (size_t)n : 128U;\n"
@@ -98,8 +99,125 @@ c = replace_once(
     "\t\t       (unsigned int)fmt, (unsigned int)buf[1],\n"
     "\t\t       (unsigned int)(rtcp_words + 1U) * 4U, dump_len, dump);\n\n"
     "\t\tif (fmt == 3U && n >= 20 && h->fcc_redirects < 3) {",
-    "FCC RTCP response diagnostic log",
-)
+        "FCC RTCP response diagnostic log",
+    )
+
+fcc_response_old = '''		if (fmt == 3U && n >= 20 && h->fcc_redirects < 3) {
+			/* FMT=3: FCC Server Redirect / Response */
+			uint8_t result = buf[12];
+			if (result != 0 && result != 1) {
+				/* Rejected -> fallback immediately to multicast */
+				hub_close_fcc(h, false);
+				h->fcc_st = FCC_MCAST_ACTIVE;
+				(void)hub_join_multicast(h);
+				return;
+			}
+			uint16_t new_sig_port = (uint16_t)(((uint16_t)buf[14] << 8) | buf[15]);
+			struct in_addr new_ip;
+			memcpy(&new_ip.s_addr, &buf[16], 4);
+			if (new_ip.s_addr != 0 && new_ip.s_addr != h->fcc_srv_addr.s_addr) {
+				h->fcc_srv_addr = new_ip;
+				if (new_sig_port > 0)
+					h->fcc_srv_port = new_sig_port;
+				h->fcc_redirects++;
+				h->fcc_fallback_ms = mono_ms() + 450ULL;
+				hub_send_fcc_request(h);
+			}
+		} else if (fmt == 4U) {
+			/* FMT=4: Sync Notification -> Join multicast group now! */
+			h->fcc_st = FCC_SYNCING;
+			(void)hub_join_multicast(h);
+		}
+'''
+fcc_response_new = '''		if (fmt == 3U) {
+			/* Telecom/ZTE FMT=3 FCI (36 bytes): result, action, signal/media
+			 * ports, reserved, redirect IP, valid time and bitrates. */
+			if (n < 36 || h->fcc_st != FCC_REQ_SENT)
+				continue;
+			uint8_t result = buf[12];
+			uint8_t action = buf[13];
+			uint16_t sig_port = (uint16_t)(((uint16_t)buf[14] << 8) | buf[15]);
+			uint16_t media_port = (uint16_t)(((uint16_t)buf[16] << 8) | buf[17]);
+			struct in_addr server_ip = h->fcc_srv_addr;
+			memcpy(&server_ip.s_addr, &buf[20], 4);
+			if (server_ip.s_addr == 0)
+				server_ip = h->fcc_srv_addr;
+			char server_text[INET_ADDRSTRLEN];
+			(void)inet_ntop(AF_INET, &server_ip, server_text, sizeof(server_text));
+			syslog(LOG_NOTICE, "FCC FMT=3 fields result=%u action=%u signal_port=%u media_port=%u server=%s valid_time=%u speed=%u speed_after_sync=%u",
+			       (unsigned int)result, (unsigned int)action,
+			       (unsigned int)sig_port, (unsigned int)media_port, server_text,
+			       (unsigned int)(((uint32_t)buf[24] << 24) | ((uint32_t)buf[25] << 16) | ((uint32_t)buf[26] << 8) | buf[27]),
+			       (unsigned int)(((uint32_t)buf[28] << 24) | ((uint32_t)buf[29] << 16) | ((uint32_t)buf[30] << 8) | buf[31]),
+			       (unsigned int)(((uint32_t)buf[32] << 24) | ((uint32_t)buf[33] << 16) | ((uint32_t)buf[34] << 8) | buf[35]));
+			if (result != 0) {
+				syslog(LOG_WARNING, "FCC server rejected request result=%u; falling back to multicast", (unsigned int)result);
+				hub_close_fcc(h, false);
+				h->fcc_st = FCC_MCAST_ACTIVE;
+				(void)hub_join_multicast(h);
+				continue;
+			}
+			if (action == 3U) {
+				if (h->fcc_redirects >= 3) {
+					syslog(LOG_WARNING, "FCC redirect limit reached; falling back to multicast");
+					hub_close_fcc(h, false);
+					h->fcc_st = FCC_MCAST_ACTIVE;
+					(void)hub_join_multicast(h);
+					continue;
+				}
+				h->fcc_srv_addr = server_ip;
+				if (sig_port > 0)
+					h->fcc_srv_port = sig_port;
+				h->fcc_redirects++;
+				h->fcc_fallback_ms = mono_ms() + h->fcc_wait_ms;
+				syslog(LOG_NOTICE, "FCC redirect #%d to %s:%u", h->fcc_redirects,
+				       server_text, (unsigned int)h->fcc_srv_port);
+				hub_send_fcc_request(h);
+				continue;
+			}
+			if (action == 1U) {
+				syslog(LOG_NOTICE, "FCC server says unicast is not needed; joining multicast");
+				hub_close_fcc(h, false);
+				h->fcc_st = FCC_MCAST_ACTIVE;
+				(void)hub_join_multicast(h);
+				continue;
+			}
+			if (action == 2U) {
+				struct sockaddr_in kick = {
+					.sin_family = AF_INET,
+					.sin_addr = server_ip,
+				};
+				if (media_port > 0) {
+					kick.sin_port = htons(media_port);
+					(void)sendto(h->fcc_rtcp_fd, NULL, 0, MSG_DONTWAIT,
+						     (struct sockaddr *)&kick, sizeof(kick));
+				}
+				if (sig_port > 0) {
+					kick.sin_port = htons(sig_port);
+					(void)sendto(h->fcc_rtcp_fd, NULL, 0, MSG_DONTWAIT,
+						     (struct sockaddr *)&kick, sizeof(kick));
+				}
+				h->fcc_srv_addr = server_ip;
+				if (sig_port > 0)
+					h->fcc_srv_port = sig_port;
+				h->fcc_st = FCC_UNICAST;
+				h->fcc_start_ms = mono_ms();
+				syslog(LOG_NOTICE, "FCC accepted unicast burst from %s media_port=%u signal_port=%u",
+				       server_text, (unsigned int)media_port, (unsigned int)sig_port);
+				continue;
+			}
+			syslog(LOG_WARNING, "FCC unsupported response action=%u; falling back to multicast", (unsigned int)action);
+			hub_close_fcc(h, false);
+			h->fcc_st = FCC_MCAST_ACTIVE;
+			(void)hub_join_multicast(h);
+		} else if (fmt == 4U) {
+			/* FMT=4: Sync Notification -> Join multicast group now! */
+			h->fcc_st = FCC_SYNCING;
+			(void)hub_join_multicast(h);
+		}
+'''
+if fcc_response_new not in c:
+    c = replace_once(c, fcc_response_old, fcc_response_new, "Telecom FMT=3 redirect and unicast handling")
 
 c = replace_once(
     c,
@@ -113,20 +231,52 @@ c = replace_once(
 )
 c = replace_once(
     c,
-    "\t(void)sendto(h->fcc_rtcp_fd, pkt, sizeof(pkt), MSG_DONTWAIT,\n"
-    "\t\t     (struct sockaddr *)&dst, sizeof(dst));",
-    "\tfor (uint8_t i = 0; i < h->fcc_request_repeats; i++) {\n"
-    "\t\tssize_t sent = sendto(h->fcc_rtcp_fd, pkt, sizeof(pkt), MSG_DONTWAIT,\n"
-    "\t\t\t\t      (struct sockaddr *)&dst, sizeof(dst));\n"
-    "\t\tif (sent != (ssize_t)sizeof(pkt)) {\n"
-    "\t\t\tsyslog(LOG_WARNING, \"FCC request send failed group=%s:%u: %s\",\n"
-    "\t\t\t       inet_ntoa(h->mcast_addr), (unsigned int)h->mcast_port,\n"
-    "\t\t\t       sent < 0 ? strerror(errno) : \"short UDP send\");\n"
-    "\t\t\tbreak;\n"
-    "\t\t}\n"
-    "\t}",
-    "runtime FCC request repeat count",
+    "\t/* Telecom / ZTE / Huawei FCC Request: RTCP PT=205, FMT=2 (24 bytes) */\n"
+    "\tuint8_t pkt[24];",
+    "\t/* Telecom / ZTE FCC request: RTCP PT=205, FMT=2 (40 bytes). */\n"
+    "\tuint8_t pkt[40];",
+    "FCC request packet length",
 )
+c = replace_once(
+    c,
+    "\tpkt[3] = 5;          /* 5 dwords = 24 bytes */",
+    "\tpkt[3] = 9;          /* 9 dwords = 40 bytes */",
+    "FCC request RTCP length field",
+)
+fcc_send_once = "\t(void)sendto(h->fcc_rtcp_fd, pkt, sizeof(pkt), MSG_DONTWAIT,\n"
+fcc_send_once += "\t\t     (struct sockaddr *)&dst, sizeof(dst));"
+fcc_send_repeat = "\tfor (uint8_t i = 0; i < h->fcc_request_repeats; i++) {\n"
+fcc_send_repeat += "\t\tssize_t sent = sendto(h->fcc_rtcp_fd, pkt, sizeof(pkt), MSG_DONTWAIT,\n"
+fcc_send_repeat += "\t\t\t\t      (struct sockaddr *)&dst, sizeof(dst));\n"
+fcc_send_repeat += "\t\tif (sent != (ssize_t)sizeof(pkt)) {\n"
+fcc_send_repeat += "\t\t\tsyslog(LOG_WARNING, \"FCC request send failed group=%s:%u: %s\",\n"
+fcc_send_repeat += "\t\t\t       inet_ntoa(h->mcast_addr), (unsigned int)h->mcast_port,\n"
+fcc_send_repeat += "\t\t\t       sent < 0 ? strerror(errno) : \"short UDP send\");\n"
+fcc_send_repeat += "\t\t\tbreak;\n\t\t}\n\t}"
+fcc_send_diagnostic = "\tchar dump[3U * sizeof(pkt) + 1U];\n"
+fcc_send_diagnostic += "\tchar group_ip[INET_ADDRSTRLEN], server_ip[INET_ADDRSTRLEN];\n"
+fcc_send_diagnostic += "\tsize_t dump_len = sizeof(pkt);\n\tchar *dump_p = dump;\n"
+fcc_send_diagnostic += "\tfor (size_t j = 0; j < dump_len; j++)\n"
+fcc_send_diagnostic += "\t\tdump_p += snprintf(dump_p, (size_t)(dump + sizeof(dump) - dump_p), \"%02x%s\",\n"
+fcc_send_diagnostic += "\t\t\t\t\t  pkt[j], j + 1U == dump_len ? \"\" : \" \" );\n"
+fcc_send_diagnostic += "\t*dump_p = '\\0';\n"
+fcc_send_diagnostic += "\t(void)inet_ntop(AF_INET, &h->mcast_addr, group_ip, sizeof(group_ip));\n"
+fcc_send_diagnostic += "\t(void)inet_ntop(AF_INET, &h->fcc_srv_addr, server_ip, sizeof(server_ip));\n"
+fcc_send_diagnostic += "\tfor (uint8_t i = 0; i < h->fcc_request_repeats; i++) {\n"
+fcc_send_diagnostic += "\t\tssize_t sent = sendto(h->fcc_rtcp_fd, pkt, sizeof(pkt), MSG_DONTWAIT,\n"
+fcc_send_diagnostic += "\t\t\t\t      (struct sockaddr *)&dst, sizeof(dst));\n"
+fcc_send_diagnostic += "\t\tsyslog(sent == (ssize_t)sizeof(pkt) ? LOG_NOTICE : LOG_WARNING,\n"
+fcc_send_diagnostic += "\t\t       \"FCC RTCP tx group=%s:%u server=%s:%u bytes=%zd fmt=%u pt=%u raw[0:%zu]=%s\",\n"
+fcc_send_diagnostic += "\t\t       group_ip, (unsigned int)h->mcast_port, server_ip,\n"
+fcc_send_diagnostic += "\t\t       (unsigned int)h->fcc_srv_port, sent, (unsigned int)(pkt[0] & 0x1fU),\n"
+fcc_send_diagnostic += "\t\t       (unsigned int)pkt[1], dump_len, dump);\n"
+fcc_send_diagnostic += fcc_send_repeat[fcc_send_repeat.index("\t\tif (sent !="):]
+
+if "FCC RTCP tx group=%s:%u server=%s:%u" not in c:
+    if fcc_send_once in c:
+        c = c.replace(fcc_send_once, fcc_send_repeat, 1)
+    c = replace_once(c, fcc_send_repeat, fcc_send_diagnostic,
+                     "FCC request transmit diagnostic log")
 c = replace_once(
     c,
     "\t\t\t.sin_addr = h->ctx->ucast_local_ip,",
@@ -151,12 +301,6 @@ c = replace_once(
     "\th->fcc_fallback_ms = now + 450ULL;",
     "\th->fcc_fallback_ms = now + h->fcc_wait_ms;",
     "FCC configurable response wait",
-)
-c = replace_once(
-    c,
-    "\t\t\t\th->fcc_fallback_ms = mono_ms() + 450ULL;",
-    "\t\t\t\th->fcc_fallback_ms = mono_ms() + h->fcc_wait_ms;",
-    "FCC redirect response wait",
 )
 c = replace_once(
     c,
@@ -194,9 +338,10 @@ c = replace_once(
     "\th->fcc_default_route = fcc_default_route;",
     "FCC runtime option hub values",
 )
-c = replace_once(
-    c,
-    "\t\t\tchar fcc_q[96] = \"\";\n"
+if "fcc-port must be media or signal" not in c:
+    c = replace_once(
+        c,
+        "\t\t\tchar fcc_q[96] = \"\";\n"
     "\t\t\tif (extract_query_param(query, \"fcc\", fcc_q, sizeof(fcc_q)))\n"
     "\t\t\t\t(void)parse_ip_port(fcc_q, &f_ip, &f_port);\n\t\t}\n",
     "\t\t\tchar fcc_q[96] = \"\";\n"
@@ -208,7 +353,8 @@ c = replace_once(
     "\t\tchar fcc_opt[32] = \"\";\n"
     "\t\tif (extract_query_param(query, \"fcc-port\", fcc_opt, sizeof(fcc_opt))) {\n"
     "\t\t\tif (strcmp(fcc_opt, \"signal\") == 0) fcc_port_mode = 1;\n"
-    "\t\t\telse if (strcmp(fcc_opt, \"media\") != 0) { send_http_error(c, 400, \"fcc-port must be media or signal\\n\"); return; }\n"
+    "\t\t\telse if (strcmp(fcc_opt, \"media\") == 0) fcc_port_mode = 0;\n"
+    "\t\t\telse { send_http_error(c, 400, \"fcc-port must be media or signal\\n\"); return; }\n"
     "\t\t}\n"
     "\t\tif (extract_query_param(query, \"fcc-retry\", fcc_opt, sizeof(fcc_opt))) {\n"
     "\t\t\tlong value = strtol(fcc_opt, NULL, 10);\n"
@@ -224,8 +370,14 @@ c = replace_once(
     "\t\t\tif (strcmp(fcc_opt, \"default\") == 0) fcc_default_route = true;\n"
     "\t\t\telse if (strcmp(fcc_opt, \"bound\") != 0) { send_http_error(c, 400, \"fcc-route must be bound or default\\n\"); return; }\n"
     "\t\t}\n",
-    "FCC URL experiment parameters",
-)
+        "FCC URL experiment parameters",
+    )
+    c = replace_once(
+        c,
+        "\t\tuint8_t fcc_port_mode = 0, fcc_repeats = 1;",
+        "\t\tuint8_t fcc_port_mode = 1, fcc_repeats = 1;",
+        "FCC reference default client signal port",
+    )
 c = replace_once(
     c,
     "\t\tstruct channel_hub *h = get_or_create_hub(c->ctx, m_ip, m_port, f_ip, f_port);",
