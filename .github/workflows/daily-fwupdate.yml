@@ -1,0 +1,69 @@
+name: Daily luci-app-fwupdate build
+
+on:
+  schedule:
+    # GitHub Actions schedules use UTC; this runs daily at 02:30 China time.
+    - cron: '30 18 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-fwupdate-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout ZWRT
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential clang flex bison g++ gawk gcc-multilib g++-multilib \
+            gettext git libelf-dev libncurses-dev libssl-dev python3-dev \
+            python3-setuptools rsync swig unzip zlib1g-dev file wget xsltproc
+
+      - name: Cache OpenWrt downloads
+        uses: actions/cache@v4
+        with:
+          path: dl
+          key: zwrt-downloads-${{ runner.os }}-${{ hashFiles('feeds.conf.default') }}
+          restore-keys: |
+            zwrt-downloads-${{ runner.os }}-
+
+      - name: Update LuCI feed
+        run: ./scripts/feeds update luci
+
+      - name: Configure F7005MV3 build target
+        run: |
+          cat > .config <<'EOF'
+          CONFIG_TARGET_zte=y
+          CONFIG_TARGET_zte_zx279133=y
+          CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005mv3=y
+          CONFIG_PACKAGE_luci-app-fwupdate=y
+          EOF
+          make defconfig
+
+      - name: Compile luci-app-fwupdate
+        run: make package/utils/luci-app-fwupdate/compile -j"$(nproc)" V=s
+
+      - name: Collect package artifacts
+        run: |
+          mkdir -p artifacts
+          find bin/packages -type f \( -name 'luci-app-fwupdate*.apk' -o -name 'luci-app-fwupdate*.ipk' \) \
+            -exec cp -v {} artifacts/ \;
+          test -n "$(find artifacts -maxdepth 1 -type f | head -n 1)"
+
+      - name: Upload package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: luci-app-fwupdate-${{ github.run_number }}
+          path: artifacts/*
+          if-no-files-found: error
+          retention-days: 30
