@@ -245,6 +245,68 @@ jobs:
       - name: Compile firmware from local configuration
         run: make -j"$(nproc)" V=s
 
+      - name: Adapt first migration archive for MV3 sysupgrade checker
+        if: github.event_name == 'workflow_dispatch' && inputs.migrate_from_mv3
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import shutil
+          import subprocess
+          import tempfile
+
+          image = next(Path('bin/targets/zte/zx279133').glob('*f7005tv3*sysupgrade.bin'))
+          metadata = Path('/tmp/f7005tv3-migration.meta')
+          stripped = Path('/tmp/f7005tv3-migration-stripped.bin')
+          subprocess.run(['fwtool', '-q', '-i', str(metadata), str(image)], check=True)
+          shutil.copyfile(image, stripped)
+          subprocess.run(['fwtool', '-s', '/dev/null', '-t', str(stripped)], check=False)
+          subprocess.run(['fwtool', '-i', '/dev/null', '-t', str(stripped)], check=True)
+
+          with tempfile.TemporaryDirectory(prefix='f7005tv3-migration-') as tmp:
+              tmpdir = Path(tmp)
+              subprocess.run(['tar', '-xf', str(stripped), '-C', tmp], check=True)
+              tv3_dir = tmpdir / 'sysupgrade-zte_f7005tv3'
+              mv3_dir = tmpdir / 'sysupgrade-zte_f7005mv3'
+              assert tv3_dir.is_dir() and (tv3_dir / 'CONTROL').is_file()
+              assert (tv3_dir / 'kernel').is_file() and (tv3_dir / 'root').is_file()
+              tv3_dir.rename(mv3_dir)
+              rebuilt = tmpdir / 'migration.tar'
+              subprocess.run([
+                  'tar', '--sort=name', '--owner=0', '--group=0', '--numeric-owner',
+                  '--mtime=@0', '-cf', str(rebuilt), '-C', tmp, mv3_dir.name,
+              ], check=True)
+              subprocess.run(['fwtool', '-I', str(metadata), str(rebuilt)], check=True)
+              rebuilt.replace(image)
+
+          verify_meta = Path('/tmp/f7005tv3-migration-verify.meta')
+          subprocess.run(['fwtool', '-q', '-i', str(verify_meta), str(image)], check=True)
+          assert 'zte,f7005mv3' in verify_meta.read_text()
+          subprocess.run(
+              ['tar', '-tf', str(image), 'sysupgrade-zte_f7005mv3/CONTROL'], check=True)
+          print(f'MV3 migration archive prepared: {image}')
+          PY
+
+      - name: Verify F7005TV3 sysupgrade metadata
+        env:
+          MIGRATE_FROM_MV3: ${{ github.event_name == 'workflow_dispatch' && inputs.migrate_from_mv3 }}
+        run: |
+          image="$(find bin/targets/zte/zx279133 -maxdepth 1 -type f -name '*f7005tv3*sysupgrade.bin' -print -quit)"
+          test -n "$image"
+          fwtool -q -i /tmp/f7005tv3-sysupgrade.meta "$image"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+
+          metadata = json.loads(Path('/tmp/f7005tv3-sysupgrade.meta').read_text())
+          devices = set(metadata.get('supported_devices', []))
+          assert 'zte,f7005tv3' in devices, f'TV3 identifier missing from image metadata: {sorted(devices)}'
+          has_mv3 = 'zte,f7005mv3' in devices or 'zte,zxhn-f7005mv3' in devices
+          expects_mv3 = os.environ.get('MIGRATE_FROM_MV3') == 'true'
+          assert has_mv3 == expects_mv3, (
+              f'MV3 migration identifiers expected={expects_mv3}, metadata={sorted(devices)}')
+          print('Verified sysupgrade supported_devices:', ', '.join(sorted(devices)))
+          PY
+
       - name: Collect firmware and package artifacts
         run: |
           mkdir -p artifacts
