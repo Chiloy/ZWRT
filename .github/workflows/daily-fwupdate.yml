@@ -213,15 +213,56 @@ jobs:
           cp "$image" "$asset"
           sha256sum "$asset" > "${asset}.sha256"
           tag="f7005mv3-${revision}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          gh release create "$tag" "$asset" "${asset}.sha256" \
-            --repo "$GITHUB_REPOSITORY" \
-            --target "$(git rev-parse HEAD)" \
-            --title "F7005MV3 ${revision}" \
-            --notes "Daily build from the synced master branch. Firmware revision: ${revision}." \
-            --latest
-          digest="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${tag}" \
-            --jq '.assets[] | select(.name | endswith(".bin")) | .digest')"
-          case "$digest" in
-            sha256:????????????????????????????????????????????????????????????????) ;;
-            *) echo "GitHub did not return a firmware SHA-256 asset digest" >&2; exit 1 ;;
-          esac
+
+          max_attempts=5
+          for attempt in $(seq 1 "$max_attempts"); do
+            echo "Creating release (attempt ${attempt}/${max_attempts})..."
+            if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+               gh release create "$tag" \
+                 --repo "$GITHUB_REPOSITORY" \
+                 --target "$(git rev-parse HEAD)" \
+                 --title "F7005MV3 ${revision}" \
+                 --notes "Daily build from the synced master branch. Firmware revision: ${revision}." \
+                 --latest; then
+              break
+            fi
+            if [ "$attempt" -eq "$max_attempts" ]; then
+              echo "::error::Failed to create GitHub release after ${max_attempts} attempts."
+              exit 1
+            fi
+            echo "Release creation failed, retrying in $((attempt * 5))s..."
+            sleep $((attempt * 5))
+          done
+
+          for attempt in $(seq 1 "$max_attempts"); do
+            echo "Uploading release assets (attempt ${attempt}/${max_attempts})..."
+            if gh release upload "$tag" "$asset" "${asset}.sha256" \
+              --clobber \
+              --repo "$GITHUB_REPOSITORY"; then
+              break
+            fi
+            if [ "$attempt" -eq "$max_attempts" ]; then
+              echo "::error::Failed to upload release assets after ${max_attempts} attempts."
+              exit 1
+            fi
+            echo "Asset upload failed, retrying in $((attempt * 5))s..."
+            sleep $((attempt * 5))
+          done
+
+          digest=""
+          for attempt in $(seq 1 "$max_attempts"); do
+            echo "Verifying asset SHA-256 digest (attempt ${attempt}/${max_attempts})..."
+            digest="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${tag}" \
+              --jq '.assets[] | select(.name | endswith(".bin")) | .digest' 2>/dev/null || true)"
+            case "$digest" in
+              sha256:????????????????????????????????????????????????????????????????)
+                break
+                ;;
+            esac
+            if [ "$attempt" -eq "$max_attempts" ]; then
+              echo "::error::GitHub did not return a valid firmware SHA-256 asset digest after ${max_attempts} attempts (got: '${digest}')"
+              exit 1
+            fi
+            echo "Digest not ready or API failed (got: '${digest}'), retrying in $((attempt * 5))s..."
+            sleep $((attempt * 5))
+          done
