@@ -1,16 +1,10 @@
-name: Daily F7005TV3 firmware build
+name: Daily F7005MV3 firmware build
 
 on:
   schedule:
     # GitHub Actions schedules use UTC; this runs daily at 02:30 China time.
     - cron: '30 18 * * *'
   workflow_dispatch:
-    inputs:
-      migrate_from_mv3:
-        description: 'One-time upgrade from an installed F7005MV3 image'
-        required: false
-        type: boolean
-        default: false
 
 permissions:
   contents: write
@@ -89,69 +83,9 @@ jobs:
           source.write_text(content)
           PY
 
-      - name: Register F7005TV3 image target and aliases
-        env:
-          MIGRATE_FROM_MV3: ${{ github.event_name == 'workflow_dispatch' && inputs.migrate_from_mv3 }}
+      - name: Apply local F7005MV3 configuration
         run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          import os
-
-          image = Path('target/linux/zte/image/pon-onus.mk')
-          source = image.read_text()
-          anchor = '''define Device/zte_f7005mv3
-            $(Device/zte-xgpon-onu-nand-ubi)
-            DEVICE_VENDOR := ZTE
-            DEVICE_MODEL := ZXHN F7005MV3
-            DEVICE_DTS := zx279133-zte-f7005mv3
-            KERNEL_SIZE := 16384k
-            SUPPORTED_DEVICES += zte,f7005mv3 zte,zxhn-f7005mv3
-          endef
-          TARGET_DEVICES += zte_f7005mv3'''
-          alias = '''
-
-          define Device/zte_f7005tv3
-            $(Device/zte-xgpon-onu-nand-ubi)
-            DEVICE_VENDOR := ZTE
-            DEVICE_MODEL := ZXHN F7005TV3
-            DEVICE_DTS := zx279133-zte-f7005mv3
-            KERNEL_SIZE := 16384k
-            SUPPORTED_DEVICES += zte,f7005tv3 zte,zxhn-f7005tv3
-          endef
-          TARGET_DEVICES += zte_f7005tv3'''
-          assert source.count(anchor) == 1, 'F7005MV3 image target changed upstream'
-          if os.environ.get('MIGRATE_FROM_MV3') == 'true':
-              alias = alias.replace(
-                  'SUPPORTED_DEVICES += zte,f7005tv3 zte,zxhn-f7005tv3',
-                  'SUPPORTED_DEVICES += zte,f7005tv3 zte,zxhn-f7005tv3 zte,f7005mv3 zte,zxhn-f7005mv3')
-          image.write_text(source.replace(anchor, anchor + alias, 1))
-
-          config = Path('target/linux/zte/image/Config.in')
-          source = config.read_text()
-          for old, new, expected in (
-              ('TARGET_zte_zx279133_DEVICE_zte_f7005mv3',
-               'TARGET_zte_zx279133_DEVICE_zte_f7005tv3', 1),
-              ('TARGET_DEVICE_zte_zx279133_DEVICE_zte_f7005mv3',
-               'TARGET_DEVICE_zte_zx279133_DEVICE_zte_f7005tv3', 2),
-          ):
-              assert source.count(old) == expected, f'{old} conditions changed upstream'
-              source = source.replace(old, old + ' || ' + new)
-          config.write_text(source)
-
-          dts = Path('target/linux/zte/files/arch/arm64/boot/dts/zte/zx279133-zte-f7005mv3.dts')
-          source = dts.read_text()
-          model = 'model = "ZTE ZXHN F7005MV3";'
-          compatible = 'compatible = "zte,f7005mv3", "zte,zx279133";'
-          assert source.count(model) == 1 and source.count(compatible) == 1
-          source = source.replace(model, 'model = "ZTE ZXHN F7005TV3";', 1)
-          source = source.replace(compatible,
-              'compatible = "zte,f7005tv3", "zte,zx279133";', 1)
-          dts.write_text(source)
-          PY
-
-      - name: Apply local F7005TV3 configuration
-        run: |
-          cp .github/configs/f7005tv3.config .config
+          cp .github/configs/f7005mv3.config .config
           python3 - <<'PY'
           from pathlib import Path
 
@@ -171,8 +105,6 @@ jobs:
           config.write_text('\n'.join(lines) + '\n')
           PY
           make defconfig
-          grep -qx 'CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005tv3=y' .config
-          grep -qx 'CONFIG_TARGET_PROFILE="DEVICE_zte_f7005tv3"' .config
           grep -qx 'CONFIG_PACKAGE_luci-app-fwupdate=y' .config
           grep -qx 'CONFIG_PACKAGE_luci-app-homeproxy=y' .config
           grep -qx 'CONFIG_PACKAGE_luci-app-wol=y' .config
@@ -245,77 +177,15 @@ jobs:
       - name: Compile firmware from local configuration
         run: make -j"$(nproc)" V=s
 
-      - name: Adapt first migration archive for MV3 sysupgrade checker
-        if: github.event_name == 'workflow_dispatch' && inputs.migrate_from_mv3
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          import shutil
-          import subprocess
-          import tempfile
-
-          image = next(Path('bin/targets/zte/zx279133').glob('*f7005tv3*sysupgrade.bin'))
-          metadata = Path('/tmp/f7005tv3-migration.meta')
-          stripped = Path('/tmp/f7005tv3-migration-stripped.bin')
-          subprocess.run(['fwtool', '-q', '-i', str(metadata), str(image)], check=True)
-          shutil.copyfile(image, stripped)
-          subprocess.run(['fwtool', '-s', '/dev/null', '-t', str(stripped)], check=False)
-          subprocess.run(['fwtool', '-i', '/dev/null', '-t', str(stripped)], check=True)
-
-          with tempfile.TemporaryDirectory(prefix='f7005tv3-migration-') as tmp:
-              tmpdir = Path(tmp)
-              subprocess.run(['tar', '-xf', str(stripped), '-C', tmp], check=True)
-              tv3_dir = tmpdir / 'sysupgrade-zte_f7005tv3'
-              mv3_dir = tmpdir / 'sysupgrade-zte_f7005mv3'
-              assert tv3_dir.is_dir() and (tv3_dir / 'CONTROL').is_file()
-              assert (tv3_dir / 'kernel').is_file() and (tv3_dir / 'root').is_file()
-              tv3_dir.rename(mv3_dir)
-              rebuilt = tmpdir / 'migration.tar'
-              subprocess.run([
-                  'tar', '--sort=name', '--owner=0', '--group=0', '--numeric-owner',
-                  '--mtime=@0', '-cf', str(rebuilt), '-C', tmp, mv3_dir.name,
-              ], check=True)
-              subprocess.run(['fwtool', '-I', str(metadata), str(rebuilt)], check=True)
-              rebuilt.replace(image)
-
-          verify_meta = Path('/tmp/f7005tv3-migration-verify.meta')
-          subprocess.run(['fwtool', '-q', '-i', str(verify_meta), str(image)], check=True)
-          assert 'zte,f7005mv3' in verify_meta.read_text()
-          subprocess.run(
-              ['tar', '-tf', str(image), 'sysupgrade-zte_f7005mv3/CONTROL'], check=True)
-          print(f'MV3 migration archive prepared: {image}')
-          PY
-
-      - name: Verify F7005TV3 sysupgrade metadata
-        env:
-          MIGRATE_FROM_MV3: ${{ github.event_name == 'workflow_dispatch' && inputs.migrate_from_mv3 }}
-        run: |
-          image="$(find bin/targets/zte/zx279133 -maxdepth 1 -type f -name '*f7005tv3*sysupgrade.bin' -print -quit)"
-          test -n "$image"
-          fwtool -q -i /tmp/f7005tv3-sysupgrade.meta "$image"
-          python3 - <<'PY'
-          import json, os
-          from pathlib import Path
-
-          metadata = json.loads(Path('/tmp/f7005tv3-sysupgrade.meta').read_text())
-          devices = set(metadata.get('supported_devices', []))
-          assert 'zte,f7005tv3' in devices, f'TV3 identifier missing from image metadata: {sorted(devices)}'
-          has_mv3 = 'zte,f7005mv3' in devices or 'zte,zxhn-f7005mv3' in devices
-          expects_mv3 = os.environ.get('MIGRATE_FROM_MV3') == 'true'
-          assert has_mv3 == expects_mv3, (
-              f'MV3 migration identifiers expected={expects_mv3}, metadata={sorted(devices)}')
-          print('Verified sysupgrade supported_devices:', ', '.join(sorted(devices)))
-          PY
-
       - name: Collect firmware and package artifacts
         run: |
           mkdir -p artifacts
-          find bin/targets/zte/zx279133 -maxdepth 1 -type f -name '*f7005tv3*sysupgrade*' \
+          find bin/targets/zte/zx279133 -maxdepth 1 -type f -name '*f7005mv3*sysupgrade*' \
             -exec cp -v {} artifacts/ \;
           find bin/packages -type f \( -name 'luci-app-fwupdate*.apk' \
             -o -name 'luci-app-homeproxy*.apk' -o -name 'luci-theme-carbon*.apk' \) \
             -exec cp -v {} artifacts/ \;
-          test -n "$(find artifacts -maxdepth 1 -name '*f7005tv3*sysupgrade*' -print -quit)"
+          test -n "$(find artifacts -maxdepth 1 -name '*f7005mv3*sysupgrade*' -print -quit)"
           test -n "$(find artifacts -maxdepth 1 -name 'luci-app-fwupdate*' -print -quit)"
           test -n "$(find artifacts -maxdepth 1 -name 'luci-app-homeproxy*' -print -quit)"
           test -n "$(find artifacts -maxdepth 1 -name 'luci-theme-carbon*' -print -quit)"
@@ -323,7 +193,7 @@ jobs:
       - name: Upload firmware and packages
         uses: actions/upload-artifact@v4
         with:
-          name: f7005tv3-firmware-${{ github.run_number }}-${{ github.run_attempt }}
+          name: f7005mv3-firmware-${{ github.run_number }}-${{ github.run_attempt }}
           path: artifacts/*
           if-no-files-found: error
           retention-days: 30
@@ -337,16 +207,16 @@ jobs:
             r[0-9]*-[0-9a-f]*) ;;
             *) echo "Unexpected firmware revision: $revision" >&2; exit 1 ;;
           esac
-          image="$(find bin/targets/zte/zx279133 -maxdepth 1 -type f -name '*f7005tv3*sysupgrade.bin' -print -quit)"
+          image="$(find bin/targets/zte/zx279133 -maxdepth 1 -type f -name '*f7005mv3*sysupgrade.bin' -print -quit)"
           test -n "$image"
-          asset="f7005tv3-sysupgrade-${revision}.bin"
+          asset="f7005mv3-sysupgrade-${revision}.bin"
           cp "$image" "$asset"
           sha256sum "$asset" > "${asset}.sha256"
-          tag="f7005tv3-${revision}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          tag="f7005mv3-${revision}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           gh release create "$tag" "$asset" "${asset}.sha256" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$(git rev-parse HEAD)" \
-            --title "F7005TV3 ${revision}" \
+            --title "F7005MV3 ${revision}" \
             --notes "Daily build from the synced master branch. Firmware revision: ${revision}." \
             --latest
           digest="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${tag}" \
