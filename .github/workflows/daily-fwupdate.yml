@@ -128,9 +128,15 @@ jobs:
 
           config = Path('target/linux/zte/image/Config.in')
           source = config.read_text()
-          old = 'TARGET_zte_zx279133_DEVICE_zte_f7005mv3'
-          assert source.count(old) == 3, 'F7005MV3 image profile conditions changed upstream'
-          config.write_text(source.replace(old, old + ' || TARGET_zte_zx279133_DEVICE_zte_f7005tv3'))
+          for old, new, expected in (
+              ('TARGET_zte_zx279133_DEVICE_zte_f7005mv3',
+               'TARGET_zte_zx279133_DEVICE_zte_f7005tv3', 1),
+              ('TARGET_DEVICE_zte_zx279133_DEVICE_zte_f7005mv3',
+               'TARGET_DEVICE_zte_zx279133_DEVICE_zte_f7005tv3', 2),
+          ):
+              assert source.count(old) == expected, f'{old} conditions changed upstream'
+              source = source.replace(old, old + ' || ' + new)
+          config.write_text(source)
 
           dts = Path('target/linux/zte/files/arch/arm64/boot/dts/zte/zx279133-zte-f7005mv3.dts')
           source = dts.read_text()
@@ -165,6 +171,8 @@ jobs:
           config.write_text('\n'.join(lines) + '\n')
           PY
           make defconfig
+          grep -qx 'CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005tv3=y' .config
+          grep -qx 'CONFIG_TARGET_PROFILE="DEVICE_zte_f7005tv3"' .config
           grep -qx 'CONFIG_PACKAGE_luci-app-fwupdate=y' .config
           grep -qx 'CONFIG_PACKAGE_luci-app-homeproxy=y' .config
           grep -qx 'CONFIG_PACKAGE_luci-app-wol=y' .config
