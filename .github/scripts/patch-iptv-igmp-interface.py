@@ -22,6 +22,20 @@ def replace_once(text: str, old: str, new: str, label: str) -> str:
     return text.replace(old, new, 1)
 
 
+sh = replace_once(
+    sh,
+    'NFT_HOOK_IN="/usr/share/nftables.d/chain-prepend/input/21-zte-iptv-msd.nft"',
+    'NFT_HOOK_IN="/usr/share/nftables.d/chain-pre/input/21-zte-iptv-msd.nft"',
+    "fw4 input hook directory",
+)
+sh = replace_once(
+    sh,
+    "mkdir -p /usr/share/nftables.d/chain-prepend/input",
+    "mkdir -p /usr/share/nftables.d/chain-pre/input",
+    "create fw4 input hook directory",
+)
+
+
 c = replace_once(
     c,
     "\tint mcast_fd;\n\tint fcc_rtp_fd;",
@@ -372,12 +386,13 @@ if "fcc-port must be media or signal" not in c:
     "\t\t}\n",
         "FCC URL experiment parameters",
     )
-    c = replace_once(
-        c,
-        "\t\tuint8_t fcc_port_mode = 0, fcc_repeats = 1;",
-        "\t\tuint8_t fcc_port_mode = 1, fcc_repeats = 1;",
-        "FCC reference default client signal port",
-    )
+# Old versions of this build-time patch selected the RTCP signal port by
+# default. The Huawei FCC server sends RTP/TS to the advertised port, so the
+# safe default must be the even RTP/media socket.
+c = c.replace(
+    "\t\tuint8_t fcc_port_mode = 1, fcc_repeats = 1;",
+    "\t\tuint8_t fcc_port_mode = 0, fcc_repeats = 1;",
+)
 c = replace_once(
     c,
     "\t\tstruct channel_hub *h = get_or_create_hub(c->ctx, m_ip, m_port, f_ip, f_port);",
