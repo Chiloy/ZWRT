@@ -83,25 +83,6 @@ jobs:
           source.write_text(content)
           PY
 
-      - name: Patch IPTV IGMP membership interface for this build
-        run: |
-          python3 .github/scripts/patch-iptv-igmp-interface.py
-          grep -q 'ctx.igmp_ifname' package/zte/zte-iptv-msd/src/zte_iptv_msd.c
-          grep -q 'FCC RTCP rx group=' package/zte/zte-iptv-msd/src/zte_iptv_msd.c
-          grep -q 'FCC RTCP tx group=' package/zte/zte-iptv-msd/src/zte_iptv_msd.c
-          grep -q 'fcc-port must be media or signal' package/zte/zte-iptv-msd/src/zte_iptv_msd.c
-          grep -q 'uint8_t fcc_port_mode = 0, fcc_repeats = 1;' package/zte/zte-iptv-msd/src/zte_iptv_msd.c
-          grep -q 'fcc-route must be bound or default' package/zte/zte-iptv-msd/src/zte_iptv_msd.c
-          grep -q 'FCC request group=' package/zte/zte-iptv-msd/src/zte_iptv_msd.c
-          grep -q 'uint8_t pkt\[40\]' package/zte/zte-iptv-msd/src/zte_iptv_msd.c
-          grep -q 'pkt\[3\] = 9' package/zte/zte-iptv-msd/src/zte_iptv_msd.c
-          grep -q 'FCC accepted unicast burst' package/zte/zte-iptv-msd/src/zte_iptv_msd.c
-          grep -q 'igmp_iface' package/zte/zte-iptv-msd/files/zte-iptv-msd.init
-          grep -q 'NFT_HOOK_IN="/usr/share/nftables.d/chain-pre/input/21-zte-iptv-msd.nft"' package/zte/zte-iptv-msd/files/zte-iptv-msd.init
-          grep -q 'mkdir -p /usr/share/nftables.d/chain-pre/input' package/zte/zte-iptv-msd/files/zte-iptv-msd.init
-          grep -q "option igmp_iface 'zte_iptv_wan'" package/zte/zte-iptv-msd/files/zte-iptv-msd.config
-          grep -q "option igmp_version '2'" package/zte/zte-iptv-msd/files/zte-iptv-msd.config
-
       - name: Apply local F7005MV3 configuration
         run: |
           cp .github/configs/f7005mv3.config .config
