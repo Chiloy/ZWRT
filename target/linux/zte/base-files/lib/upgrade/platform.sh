@@ -700,7 +700,13 @@ platform_check_image() {
 			elif [ -n "$(find_mtd_index kernel)" ] && [ -n "$(find_mtd_index ubi)" ]; then
 				CI_KERNPART="kernel"
 				CI_UBIPART="ubi"
-				nand_do_platform_check "$(zte_board_name)" "$1"
+				# TV3 images keep the MV3 tar directory so the already
+				# installed MV3 firmware can validate the first migration.
+				# After migration, check that same directory on TV3.
+				case "$(zte_board_name)" in
+					zte,f7005tv3) nand_do_platform_check "zte,f7005mv3" "$1" ;;
+					*) nand_do_platform_check "$(zte_board_name)" "$1" ;;
+				esac
 			elif command -v zte-fwslot >/dev/null 2>&1; then
 				zte-fwslot check "$1"
 			else

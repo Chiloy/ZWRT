@@ -73,6 +73,16 @@ define Device/zte-xgpon-onu-nand-ubi
   IMAGE/sysupgrade.bin := sysupgrade-tar | append-metadata
 endef
 
+# The first F7005TV3 image must pass the stock F7005MV3 tar check. Keep the
+# archive directory at the old board name while retaining TV3 image metadata.
+define Build/zte-f7005tv3-migration-tar
+	sh $(TOPDIR)/scripts/sysupgrade-tar.sh \
+		--board zte_f7005mv3 \
+		--kernel $(IMAGE_KERNEL) \
+		--rootfs $(IMAGE_ROOTFS) \
+		$@
+endef
+
 define Device/star_sg350h
   $(Device/zte-xgpon-onu-zxboot-ubi)
   DEVICE_VENDOR := STAR
@@ -107,6 +117,19 @@ define Device/zte_f7005mv3
   SUPPORTED_DEVICES += zte,f7005mv3 zte,zxhn-f7005mv3
 endef
 TARGET_DEVICES += zte_f7005mv3
+
+# F7005TV3 shares the F7005MV3 flash layout. Accept the running MV3 board
+# identity for a one-time, checked migration to the TV3 device tree.
+define Device/zte_f7005tv3
+  $(Device/zte-xgpon-onu-nand-ubi)
+  DEVICE_VENDOR := ZTE
+  DEVICE_MODEL := ZXHN F7005TV3
+  DEVICE_DTS := zx279133-zte-f7005tv3
+  KERNEL_SIZE := 16384k
+  IMAGE/sysupgrade.bin := zte-f7005tv3-migration-tar | append-metadata
+  SUPPORTED_DEVICES += zte,zxhn-f7005tv3 zte,f7005mv3 zte,zxhn-f7005mv3
+endef
+TARGET_DEVICES += zte_f7005tv3
 
 define Device/zte_g7615
   $(Device/zte-xgpon-onu-nand-ubi)
