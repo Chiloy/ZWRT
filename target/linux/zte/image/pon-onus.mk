@@ -108,17 +108,6 @@ define Device/zte_f7005mv3
 endef
 TARGET_DEVICES += zte_f7005mv3
 
-# F7015TV3 uses the same verified ZX279133 NAND/UBI layout as F7005MV3.
-# Keep a distinct DT compatible and image name for board-specific updates.
-define Device/zte_f7015tv3
-  $(Device/zte-xgpon-onu-nand-ubi)
-  DEVICE_VENDOR := ZTE
-  DEVICE_MODEL := ZXHN F7015TV3
-  DEVICE_DTS := zx279133-zte-f7015tv3
-  KERNEL_SIZE := 16384k
-endef
-TARGET_DEVICES += zte_f7015tv3
-
 define Device/zte_g7615
   $(Device/zte-xgpon-onu-nand-ubi)
   DEVICE_VENDOR := ZTE
