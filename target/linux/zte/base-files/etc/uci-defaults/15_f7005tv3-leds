@@ -1,0 +1,34 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Restore LAN LED triggers when migrating from an F7005MV3 installation that
+# preserved /etc/config/system. Board defaults are not regenerated on upgrade.
+
+. /lib/functions/system.sh
+
+[ "$(board_name)" = "zte,f7005tv3" ] || exit 0
+
+changed=0
+for n in 1 2 3 4; do
+	led="green:lan$n"
+	# Update the old generated mode; preserve any other user LED mode.
+	existing="$(uci -q show system | sed -n "s/^system\.\([^.=]*\)\.sysfs='$led'$/\1/p" | head -n 1)"
+	if [ -n "$existing" ]; then
+		if [ "$(uci -q get "system.$existing.mode")" = "link tx rx" ]; then
+			uci -q set "system.$existing.mode=link"
+			changed=1
+		fi
+		continue
+	fi
+	section="zte_lan$n"
+	[ -z "$(uci -q get system.$section)" ] || continue
+	uci -q set "system.$section=led"
+	uci -q set "system.$section.name=LAN$n"
+	uci -q set "system.$section.sysfs=$led"
+	uci -q set "system.$section.trigger=netdev"
+	uci -q set "system.$section.dev=lan$n"
+	uci -q set "system.$section.mode=link"
+	changed=1
+done
+
+[ "$changed" = 0 ] || uci -q commit system
+exit 0

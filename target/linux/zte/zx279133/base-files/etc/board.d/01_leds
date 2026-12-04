@@ -49,6 +49,10 @@ zte,zx279133-sr1010|zte,zx279133-sr1010-max)
 	# like "14f02000.mdio:05:green:lan1").
 	for idx in 1 2 3 4; do
 		port="lan$idx"
+		led_mode="link tx rx"
+		# F7005TV3 GPIO lamps should remain lit while the cable has link.
+		# Enabling TX/RX blink makes the panel appear dark under traffic.
+		[ "$(board_name)" = "zte,f7005tv3" ] && led_mode="link"
 		led_path=""
 		for cand in /sys/class/leds/*:"$port"; do
 			[ -e "$cand" ] || continue
@@ -66,7 +70,7 @@ zte,zx279133-sr1010|zte,zx279133-sr1010-max)
 				"link_10 link_100 link_1000 link_2500 tx rx"
 		else
 			ucidef_set_led_netdev "$port" "LAN$idx" "$led_sysfs" "$port" \
-				"link tx rx"
+				"$led_mode"
 		fi
 	done
 	;;
