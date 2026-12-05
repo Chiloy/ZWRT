@@ -3,7 +3,7 @@ name: Daily F7005TV3 firmware build
 on:
   schedule:
     # GitHub Actions schedules use UTC; this runs daily at 02:30 China time.
-    - cron: '0 17 * * *'
+    - cron: '0 10 * * *'
   workflow_dispatch:
 
 permissions:
