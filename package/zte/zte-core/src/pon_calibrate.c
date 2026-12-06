@@ -153,7 +153,7 @@ static void ensure_pon_netdev_up(void)
 #endif
 }
 
-#define MAX_CALIB_MOUNTS	4U
+#define MAX_CALIB_MOUNTS	5U
 
 struct calib_mount {
 	char dir[256];
@@ -1397,6 +1397,12 @@ static void mount_all_calib_sources(struct calib_mount mounts[MAX_CALIB_MOUNTS],
 		}
 		if (!matched_name)
 			continue;
+		if (!zte_mtd_has_jffs2(mtd_dev)) {
+			fprintf(stderr,
+				"zte-pon-calibrate: skipping %s (\"%s\"): no valid JFFS2 filesystem found\n",
+				mtd_dev, matched_name);
+			continue;
+		}
 		char mnt_dir[128], mtd_source[64], blk_dev[64];
 		const char *idx_num = strncmp(pidx, "mtd", 3) == 0 ? (pidx + 3) : pidx;
 		snprintf(mnt_dir, sizeof(mnt_dir), "/tmp/.zte-pon-calib-mnt-%zu", nmnts);
@@ -1404,7 +1410,8 @@ static void mount_all_calib_sources(struct calib_mount mounts[MAX_CALIB_MOUNTS],
 		snprintf(blk_dev, sizeof(blk_dev), "/dev/mtdblock%s", idx_num);
 		(void)mkdir(mnt_dir, 0700);
 		if (mount(mtd_source, mnt_dir, "jffs2", MS_RDONLY, NULL) == 0 ||
-		    mount(blk_dev, mnt_dir, "jffs2", MS_RDONLY, NULL) == 0) {
+		    (errno != EIO &&
+		     mount(blk_dev, mnt_dir, "jffs2", MS_RDONLY, NULL) == 0)) {
 			snprintf(mounts[nmnts].dir, sizeof(mounts[nmnts].dir), "%s", mnt_dir);
 			snprintf(mounts[nmnts].part_idx, sizeof(mounts[nmnts].part_idx), "%s", pidx);
 			snprintf(mounts[nmnts].part_name, sizeof(mounts[nmnts].part_name), "%s", matched_name);
@@ -1412,6 +1419,17 @@ static void mount_all_calib_sources(struct calib_mount mounts[MAX_CALIB_MOUNTS],
 			nmnts++;
 		} else {
 			(void)rmdir(mnt_dir);
+		}
+	}
+	if (nmnts < MAX_CALIB_MOUNTS && !zc_root_prefix()[0]) {
+		struct stat st;
+
+		if (stat("/tagparam", &st) == 0 && S_ISDIR(st.st_mode)) {
+			snprintf(mounts[nmnts].dir, sizeof(mounts[nmnts].dir), "/tagparam");
+			snprintf(mounts[nmnts].part_idx, sizeof(mounts[nmnts].part_idx), "local");
+			snprintf(mounts[nmnts].part_name, sizeof(mounts[nmnts].part_name), "tagparam");
+			mounts[nmnts].mounted = false;
+			nmnts++;
 		}
 	}
 #endif
@@ -1458,9 +1476,27 @@ int zte_pon_calibrate_main(int argc, char **argv)
 	uint32_t wrote = 0;
 
 	if (nmnts == 0) {
-		fprintf(stderr, "zte-pon-calibrate: no calibration MTD partition available\n");
-		write_calib_state_file("missing", "unknown", "none",
-				       "missing", "missing", "none",
+		int live_chip_sel = -1, live_mcu_mode = -1;
+
+		(void)probe_live_bosa_i2c(bus, &live_chip_sel, &live_mcu_mode);
+		if (live_chip_sel >= 0 && live_mcu_mode == 0) {
+			int efd = bosa_i2c_open(bus);
+
+			if (efd >= 0) {
+				(void)bosa_read(efd, bus, 0x51U, 0x60U, a2_60, 10U);
+				bosa_i2c_close(efd);
+			}
+			write_calib_state_file("already_calibrated",
+					       chip_name_from_sel(live_chip_sel),
+					       "eeprom", "none", "none",
+					       "i2c-eeprom", bus, 0,
+					       apd_head, a2_60, true);
+			goto out_cleanup;
+		}
+		fprintf(stderr, "zte-pon-calibrate: no valid JFFS2 calibration MTD partition available\n");
+		write_calib_state_file("missing",
+				       chip_name_from_sel(live_chip_sel),
+				       "none", "missing", "missing", "none",
 				       bus, 0, apd_head, a2_60, false);
 		exit_rc = 1;
 		goto out_cleanup;

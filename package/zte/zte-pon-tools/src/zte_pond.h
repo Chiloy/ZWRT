@@ -240,6 +240,7 @@ int zte_parse_paramtag_buf(const uint8_t *buf, size_t len,
 int zte_load_factory_info(struct zte_factory_info *out, bool force_refresh);
 int zte_find_mtd_dev(const char *part_name, char *dev_out, size_t dev_sz,
 		     char *idx_out, size_t idx_sz);
+bool zte_mtd_has_jffs2(const char *mtd_dev);
 
 enum zte_enh_row_mode {
 	ZTE_ENH_ROW_ZTE17		= 0, /* 17B OLT row + AES-CMAC-128 (ITU 16B auto-fallback) */
