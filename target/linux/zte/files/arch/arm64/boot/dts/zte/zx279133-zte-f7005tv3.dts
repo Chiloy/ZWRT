@@ -58,6 +58,14 @@
 			default-state = "off";
 		};
 
+		/* Broadband indicator, controlled by zte-pond when service is ready. */
+		led-net {
+			function = "net";
+			color = <LED_COLOR_ID_GREEN>;
+			gpios = <&gpio1 8 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
 		led-usb1 {
 			function = "usb1";
 			color = <LED_COLOR_ID_GREEN>;
