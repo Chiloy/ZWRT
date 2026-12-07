@@ -1708,6 +1708,30 @@ teardown_fw4_rules() {
 	return 0
 }
 
+emit_nft_cidr_elements() {
+	awk -v width="$1" '
+		{
+			gsub(/\r/, "")
+			sub(/#.*/, "")
+		}
+		/^[ \t]*$/ { next }
+		{
+			if (n == 0)
+				printf "\t\telements = {\n\t\t\t"
+			else if (n % width == 0)
+				printf ",\n\t\t\t"
+			else
+				printf ", "
+			printf "%s", $1
+			n++
+		}
+		END {
+			if (n > 0)
+				printf "\n\t\t}\n"
+		}
+	' "$2"
+}
+
 emit_prism_nft_file() {
 	local eff_mode="$1" out_file="$2"
 	{
@@ -1744,15 +1768,15 @@ emit_prism_nft_file() {
 		fi
 
 		if [ "$CFG_BYPASS_CN" = "1" ] && [ "$CFG_MODE" != "global" ] && [ -s "$CFG_STORAGE/cn_ipv4.txt" ]; then
-			printf '\tset cn_v4 {\n\t\ttype ipv4_addr\n\t\tflags interval\n\t\tauto-merge\n\t\telements = {\n'
-			awk '!/^[ \t]*(#|$)/ { gsub(/\r/, ""); printf "%s%s", n++ ? ", " : "\t\t\t", $1; if (n % 10 == 0) printf "\n\t\t\t" }' "$CFG_STORAGE/cn_ipv4.txt"
-			printf '\n\t\t}\n\t}\n'
+			printf '\tset cn_v4 {\n\t\ttype ipv4_addr\n\t\tflags interval\n\t\tauto-merge\n'
+			emit_nft_cidr_elements 10 "$CFG_STORAGE/cn_ipv4.txt"
+			printf '\t}\n'
 		fi
 
 		if [ "$CFG_BYPASS_CN" = "1" ] && [ "$CFG_IPV6" = "1" ] && [ "$CFG_MODE" != "global" ] && [ -s "$CFG_STORAGE/cn_ipv6.txt" ]; then
-			printf '\tset cn_v6 {\n\t\ttype ipv6_addr\n\t\tflags interval\n\t\tauto-merge\n\t\telements = {\n'
-			awk '!/^[ \t]*(#|$)/ { gsub(/\r/, ""); printf "%s%s", n++ ? ", " : "\t\t\t", $1; if (n % 8 == 0) printf "\n\t\t\t" }' "$CFG_STORAGE/cn_ipv6.txt"
-			printf '\n\t\t}\n\t}\n'
+			printf '\tset cn_v6 {\n\t\ttype ipv6_addr\n\t\tflags interval\n\t\tauto-merge\n'
+			emit_nft_cidr_elements 8 "$CFG_STORAGE/cn_ipv6.txt"
+			printf '\t}\n'
 		fi
 
 		if [ "$ACL_EFF_LAN_MODE" = "whitelist" ]; then
