@@ -3041,6 +3041,8 @@ static int cmd_calibrate_bin_ex(const char *blob_path, int bus, bool force,
 		bool chip_detected = gn28l96_detect_chip_name(fd, chip_name,
 							   sizeof(chip_name),
 							   &saved_page);
+		bool is_gn28l97 = gn28l97_blob ||
+				  (chip_detected && strcmp(chip_name, "GN28L97") == 0);
 		if (gn28l97_blob && (!chip_detected || strcmp(chip_name, "GN28L97"))) {
 			fprintf(stderr, "zte-ponctl: cannot verify GN28L97 optical chip on %s\n",
 				i2c_dev);
@@ -3080,7 +3082,7 @@ static int cmd_calibrate_bin_ex(const char *blob_path, int bus, bool force,
 		}
 
 		/* 1. GN28L97 accepts the four password bytes in a single write. */
-		if (gn28l97_blob) {
+		if (is_gn28l97) {
 			uint8_t password[] = { 0x7bU, 0xffU, 0xffU, 0xffU, 0xffU };
 
 			ret = i2c_write_delay(fd, 0x51U, password, sizeof(password), 200000U);
@@ -3232,7 +3234,7 @@ static int cmd_calibrate_bin_ex(const char *blob_path, int bus, bool force,
 							  3000U);
 			}
 		}
-		if (!ret && gn28l97_blob && !gn28l97_luts_match(fd, blob)) {
+		if (!ret && is_gn28l97 && !gn28l97_luts_match(fd, blob)) {
 			fprintf(stderr, "zte-ponctl: GN28L97 Bias/APD LUT readback mismatch\n");
 			ret = -EIO;
 		}
@@ -3244,8 +3246,19 @@ static int cmd_calibrate_bin_ex(const char *blob_path, int bus, bool force,
 			ret = gn28l96_select_page(fd, 0x02U, 5000U);
 		if (!ret)
 			ret = gn28l96_select_page(fd, 0x00U, 5000U);
-		for (r = 0x7b; r <= 0x7e && !ret; r++)
-			ret = i2c_write_reg_delay(fd, 0x51U, (uint8_t)r, 0xffU, 3000U);
+		if (!ret) {
+			if (is_gn28l97) {
+				uint8_t password[] = { 0x7bU, 0xffU, 0xffU, 0xffU, 0xffU };
+
+				ret = i2c_write_delay(fd, 0x51U, password,
+						      sizeof(password), 3000U);
+			} else {
+				for (r = 0x7b; r <= 0x7e && !ret; r++)
+					ret = i2c_write_reg_delay(fd, 0x51U,
+								  (uint8_t)r,
+								  0xffU, 3000U);
+			}
+		}
 		if (!ret)
 			ret = gn28l96_select_page(fd, 0x81U, 10000U);
 		if (!ret)
@@ -3255,7 +3268,7 @@ static int cmd_calibrate_bin_ex(const char *blob_path, int bus, bool force,
 			(void)i2c_reg_read(fd, 0x51U, 0x60U, a2_60, sizeof(a2_60));
 		}
 
-		if (ret && gn28l97_blob && gn28l96_select_page(fd, saved_page, 5000U))
+		if (ret && is_gn28l97 && gn28l96_select_page(fd, saved_page, 5000U))
 			fprintf(stderr, "zte-ponctl: cannot restore GN28L97 page 0x%02x\n",
 				saved_page);
 		close(fd);
