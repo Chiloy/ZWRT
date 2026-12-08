@@ -5,6 +5,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <math.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -1965,6 +1966,26 @@ static void apply_common_pon_opt(struct zte_uci_cfg *cfg, const char *key,
 
 		if (endp && *endp == '\0' && b >= 0 && b <= 15)
 			cfg->i2c_bus = (int)b;
+	} else if (!strcmp(key, "ddm_tx_offset") && *val &&
+		   (!only_if_empty || !cfg->ddm_tx_offset_explicit)) {
+		char *endp = NULL;
+		double d = strtod(val, &endp);
+
+		if (endp && endp != val && *endp == '\0' && isfinite(d) &&
+		    d >= -20.0 && d <= 20.0) {
+			cfg->ddm_tx_offset_db = fabs(d) < 1e-6 ? 0.0 : d;
+			cfg->ddm_tx_offset_explicit = true;
+		}
+	} else if (!strcmp(key, "ddm_rx_offset") && *val &&
+		   (!only_if_empty || !cfg->ddm_rx_offset_explicit)) {
+		char *endp = NULL;
+		double d = strtod(val, &endp);
+
+		if (endp && endp != val && *endp == '\0' && isfinite(d) &&
+		    d >= -20.0 && d <= 20.0) {
+			cfg->ddm_rx_offset_db = fabs(d) < 1e-6 ? 0.0 : d;
+			cfg->ddm_rx_offset_explicit = true;
+		}
 	} else if (!strcmp(key, "operator_id") && *val) {
 		snprintf(cfg->operator_id, sizeof(cfg->operator_id), "%s", val);
 	} else if (!strcmp(key, "omcc_version") && *val &&

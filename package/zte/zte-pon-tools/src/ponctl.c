@@ -59,6 +59,10 @@ struct pon_optical_telemetry {
 	double tx_bias_ma;
 	double tx_power_dbm;
 	double rx_power_dbm;
+	double tx_power_raw_dbm;
+	double rx_power_raw_dbm;
+	double ddm_tx_offset_db;
+	double ddm_rx_offset_db;
 };
 
 struct pon_netdev_stat {
@@ -238,7 +242,9 @@ static double mw_to_dbm(double mw)
 }
 #endif
 
-static void read_optical_telemetry(int bus_override, struct pon_optical_telemetry *opt)
+static void read_optical_telemetry(int bus_override, double tx_offset_db,
+				   double rx_offset_db,
+				   struct pon_optical_telemetry *opt)
 {
 	char mtd_dev[64], mtd_idx[32], line[256];
 	FILE *fp;
@@ -246,6 +252,8 @@ static void read_optical_telemetry(int bus_override, struct pon_optical_telemetr
 
 	memset(opt, 0, sizeof(*opt));
 	opt->calib_bus = -1;
+	opt->ddm_tx_offset_db = tx_offset_db;
+	opt->ddm_rx_offset_db = rx_offset_db;
 	snprintf(opt->chip, sizeof(opt->chip), "unknown");
 	snprintf(opt->calib_chip, sizeof(opt->calib_chip), "unknown");
 	snprintf(opt->i2c_bus, sizeof(opt->i2c_bus), "unavailable");
@@ -350,13 +358,22 @@ static void read_optical_telemetry(int bus_override, struct pon_optical_telemetr
 				uint16_t tx_raw = (uint16_t)(((uint16_t)a2[6] << 8) | a2[7]);
 				uint16_t rx_raw = (uint16_t)(((uint16_t)a2[8] << 8) | a2[9]);
 
+				double tx_mw = (double)tx_raw * 0.0001;
+				double rx_mw = (double)rx_raw * 0.0001;
+
 				snprintf(opt->a2_status, sizeof(opt->a2_status), "raw");
 				opt->valid_ddm = true;
 				opt->temp_c = (double)temp_raw / 256.0;
 				opt->vcc_v = (double)vcc_raw * 0.0001;
 				opt->tx_bias_ma = (double)bias_raw * 0.002;
-				opt->tx_power_dbm = mw_to_dbm((double)tx_raw * 0.0001);
-				opt->rx_power_dbm = mw_to_dbm((double)rx_raw * 0.0001);
+				opt->tx_power_raw_dbm = mw_to_dbm(tx_mw);
+				opt->rx_power_raw_dbm = mw_to_dbm(rx_mw);
+				opt->tx_power_dbm = (tx_mw > 0.0001)
+					? (opt->tx_power_raw_dbm + opt->ddm_tx_offset_db)
+					: opt->tx_power_raw_dbm;
+				opt->rx_power_dbm = (rx_mw > 0.0001)
+					? (opt->rx_power_raw_dbm + opt->ddm_rx_offset_db)
+					: opt->rx_power_raw_dbm;
 			}
 		}
 		close(fd);
@@ -759,7 +776,7 @@ static int cmd_status_json(const char *dev_path, const char *pon_cfg_path,
 	}
 
 	load_sysfs_extra(ucfg.netdev, &ex);
-	read_optical_telemetry(ucfg.i2c_bus, &opt);
+	read_optical_telemetry(ucfg.i2c_bus, ucfg.ddm_tx_offset_db, ucfg.ddm_rx_offset_db, &opt);
 	read_netdev_stat(ucfg.netdev, &pon_nd);
 	nvlan = collect_pon_vlan_stats(ucfg.netdev, vlans, 16U);
 
@@ -972,16 +989,21 @@ static int cmd_status_json(const char *dev_path, const char *pon_cfg_path,
 	sb_put_json_str(&sb, opt.a2_page);
 	sb_puts(&sb, ",\"apd_lut_head\":");
 	sb_put_json_str(&sb, opt.apd_lut_head);
+	sb_appendf(&sb, ",\"ddm_tx_offset\":%.2f,\"ddm_rx_offset\":%.2f",
+		   opt.ddm_tx_offset_db, opt.ddm_rx_offset_db);
 	if (opt.valid_ddm) {
 		sb_appendf(&sb,
 			   ",\"temp_c\":%.2f,\"vcc_v\":%.3f,\"tx_bias_ma\":%.2f,"
-			   "\"tx_power_dbm\":%.2f,\"rx_power_dbm\":%.2f}",
+			   "\"tx_power_dbm\":%.2f,\"rx_power_dbm\":%.2f,"
+			   "\"tx_power_raw_dbm\":%.2f,\"rx_power_raw_dbm\":%.2f}",
 			   opt.temp_c, opt.vcc_v, opt.tx_bias_ma,
-			   opt.tx_power_dbm, opt.rx_power_dbm);
+			   opt.tx_power_dbm, opt.rx_power_dbm,
+			   opt.tx_power_raw_dbm, opt.rx_power_raw_dbm);
 	} else {
 		sb_puts(&sb,
 			",\"temp_c\":null,\"vcc_v\":null,\"tx_bias_ma\":null,"
-			"\"tx_power_dbm\":null,\"rx_power_dbm\":null}");
+			"\"tx_power_dbm\":null,\"rx_power_dbm\":null,"
+			"\"tx_power_raw_dbm\":null,\"rx_power_raw_dbm\":null}");
 	}
 
 	/* Netdevs: native PON netdev + '<pon>.<vid>' VLAN subinterfaces ONLY */
@@ -1054,7 +1076,7 @@ static int cmd_status_human(const char *dev_path, const char *pon_cfg_path,
 	close(fd);
 
 	load_sysfs_extra(ucfg.netdev, &ex);
-	read_optical_telemetry(ucfg.i2c_bus, &opt);
+	read_optical_telemetry(ucfg.i2c_bus, ucfg.ddm_tx_offset_db, ucfg.ddm_rx_offset_db, &opt);
 	read_netdev_stat(ucfg.netdev, &pon_nd);
 	nvlan = collect_pon_vlan_stats(ucfg.netdev, vlans, 16U);
 
@@ -1147,10 +1169,16 @@ static int cmd_status_human(const char *dev_path, const char *pon_cfg_path,
 	       (unsigned int)info.deactivate_cnt,
 	       (unsigned int)info.disable_sn_cnt);
 	if (opt.valid_ddm) {
-		printf("Optical DDM (bus=%s, chip=%s): RX=%.2f dBm TX=%.2f dBm Bias=%.2f mA Temp=%.2f C Vcc=%.3f V\n",
+		printf("Optical DDM (bus=%s, chip=%s): RX=%.2f dBm TX=%.2f dBm Bias=%.2f mA Temp=%.2f C Vcc=%.3f V",
 		       opt.i2c_bus, opt.chip,
 		       opt.rx_power_dbm, opt.tx_power_dbm, opt.tx_bias_ma,
 		       opt.temp_c, opt.vcc_v);
+		if (fabs(opt.ddm_rx_offset_db) >= 0.005 ||
+		    fabs(opt.ddm_tx_offset_db) >= 0.005)
+			printf(" (offset RX=%+.2f TX=%+.2f dB, raw RX=%.2f TX=%.2f dBm)",
+			       opt.ddm_rx_offset_db, opt.ddm_tx_offset_db,
+			       opt.rx_power_raw_dbm, opt.tx_power_raw_dbm);
+		putchar('\n');
 	} else {
 		printf("Optical DDM (bus=%s, chip=%s): %s\n",
 		       opt.i2c_bus, opt.chip, opt.a2_status);
@@ -1444,7 +1472,7 @@ static int cmd_ddm(const char *pon_cfg_path)
 	struct pon_optical_telemetry opt;
 
 	(void)zte_load_uci_cfg(pon_cfg_path, "/etc/config/zte-pon", NULL, &ucfg);
-	read_optical_telemetry(ucfg.i2c_bus, &opt);
+	read_optical_telemetry(ucfg.i2c_bus, ucfg.ddm_tx_offset_db, ucfg.ddm_rx_offset_db, &opt);
 	zte_secure_zero(&ucfg, sizeof(ucfg));
 	printf("chip=%s\ni2c_bus=%s\na2_page=%s\na2_status=%s\n",
 	       opt.chip, opt.i2c_bus, opt.a2_page, opt.a2_status);
@@ -1454,18 +1482,21 @@ static int cmd_ddm(const char *pon_cfg_path)
 		printf("calib_bus=unknown\n");
 	printf("calib_chip=%s\ncalib_partition=%s\ncalib_status=%s\n"
 	       "calib_source=%s\ncalib_requested_mode=%s\ncalib_mode_fallback=%u\n"
-	       "calib_bytes=%u\ncalib_busy=%u\napd_lut_head=%s\n",
+	       "calib_bytes=%u\ncalib_busy=%u\napd_lut_head=%s\n"
+	       "ddm_tx_offset=%.2f\nddm_rx_offset=%.2f\n",
 	       opt.calib_chip, opt.calib_part, opt.calib_status,
 	       opt.calib_source,
 	       opt.calib_req_mode[0] ? opt.calib_req_mode : "unknown",
 	       opt.calib_mode_fallback ? 1U : 0U,
 	       (unsigned int)opt.calib_bytes, opt.calib_busy ? 1U : 0U,
-	       opt.apd_lut_head);
+	       opt.apd_lut_head, opt.ddm_tx_offset_db, opt.ddm_rx_offset_db);
 	if (opt.valid_ddm) {
 		printf("temp_c=%.2f\nvcc_v=%.3f\ntx_bias_ma=%.2f\n"
-		       "tx_power_dbm=%.2f\nrx_power_dbm=%.2f\n",
+		       "tx_power_dbm=%.2f\nrx_power_dbm=%.2f\n"
+		       "tx_power_raw_dbm=%.2f\nrx_power_raw_dbm=%.2f\n",
 		       opt.temp_c, opt.vcc_v, opt.tx_bias_ma,
-		       opt.tx_power_dbm, opt.rx_power_dbm);
+		       opt.tx_power_dbm, opt.rx_power_dbm,
+		       opt.tx_power_raw_dbm, opt.rx_power_raw_dbm);
 	}
 	return 0;
 }
