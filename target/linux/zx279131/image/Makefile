@@ -1,6 +1,9 @@
 include $(TOPDIR)/rules.mk
 include $(INCLUDE_DIR)/image.mk
 
+# Linux 7.3 dtc removed this warning check.
+DTC_FLAGS := $(filter-out -Wno-graph_child_address,$(DTC_FLAGS))
+
 define Device/Default
   PROFILES := Default
   KERNEL_LOADADDR := 0x80200000
