@@ -1,0 +1,141 @@
+name: Daily F7610U firmware build
+
+on:
+  schedule:
+    - cron: '0 17 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: f7610u-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential clang flex bison g++ gawk gcc-multilib g++-multilib \
+            gettext git libelf-dev libncurses-dev libssl-dev python3-dev \
+            python3-setuptools rsync swig unzip zlib1g-dev file wget xsltproc cpio zstd python3-pyelftools
+
+      - name: Cache OpenWrt downloads
+        uses: actions/cache@v4
+        with:
+          path: dl
+          key: zwrt-f7610u-downloads-${{ runner.os }}-${{ hashFiles('feeds.conf.default') }}
+          restore-keys: |
+            zwrt-f7610u-downloads-${{ runner.os }}-
+
+      - name: Update and install feeds
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Fetch Carbon theme
+        run: |
+          mkdir -p package/utils/luci-theme-carbon
+          curl -fL --retry 3 --retry-delay 5 \
+            https://api.github.com/repos/mrjoechen/luci-theme-carbon/tarball/main \
+            | tar -xz -C package/utils/luci-theme-carbon --strip-components=1
+          test -f package/utils/luci-theme-carbon/Makefile
+
+      - name: Add HomeProxy country URLTest sync for this build
+        run: |
+          homeproxy=feeds/luci/applications/luci-app-homeproxy
+          mkdir -p "$homeproxy/root/usr/sbin"
+          install -m 0755 .github/scripts/homeproxy-region-sync.sh \
+            "$homeproxy/root/usr/sbin/homeproxy-region-sync"
+          python3 - <<'PY'
+          from pathlib import Path
+
+          source = Path('feeds/luci/applications/luci-app-homeproxy/root/etc/homeproxy/scripts/update_subscriptions.uc')
+          content = source.read_text()
+          anchor = "\tuci.commit(uciconfig);\n\n\tlet need_restart = (via_proxy !== '1');"
+          assert content.count(anchor) == 1, 'HomeProxy subscription updater changed upstream'
+          content = content.replace(anchor,
+              "\tuci.commit(uciconfig);\n\n"
+              "\tif (system('/usr/sbin/homeproxy-region-sync') != 0)\n"
+              "\t\tlog('Failed to synchronize country URLTest groups.');\n\n"
+              "\tlet need_restart = (via_proxy !== '1');")
+          source.write_text(content)
+          PY
+
+      - name: Select the F7610U profile
+        run: |
+          cp .github/configs/f7610u.config .config
+          make defconfig
+          for option in TARGET_zx279131_generic_DEVICE_zte_f7610u LINUX_7_3 PACKAGE_kmod-zx279131-xpon PACKAGE_kmod-mt7916-firmware PACKAGE_wpad-basic-mbedtls PACKAGE_zte-core PACKAGE_zte-pon-tools PACKAGE_luci-app-zte-pon PACKAGE_luci-app-fwupdate PACKAGE_luci-app-homeproxy PACKAGE_luci-app-wol PACKAGE_luci-theme-carbon; do
+            grep -qx "CONFIG_$option=y" .config
+          done
+
+      - name: Make Carbon the default theme in the firmware
+        run: |
+          mkdir -p files/etc/uci-defaults
+          cat > files/etc/uci-defaults/zz-carbon-default <<'EOF'
+          #!/bin/sh
+          uci -q set luci.themes.Carbon=/luci-static/carbon
+          uci -q set luci.main.mediaurlbase=/luci-static/carbon
+          uci -q commit luci
+          exit 0
+          EOF
+          chmod 0755 files/etc/uci-defaults/zz-carbon-default
+
+      - name: Create HTTP playlist directory on boot
+        run: |
+          mkdir -p files/etc/uci-defaults
+          cat > files/etc/uci-defaults/zz-iptv-http-dir <<'EOF'
+          #!/bin/sh
+          mkdir -p /www/iptv
+          chmod 0755 /www/iptv
+          grep -qxF '/www/iptv/' /etc/sysupgrade.conf 2>/dev/null || \
+            echo '/www/iptv/' >> /etc/sysupgrade.conf
+          exit 0
+          EOF
+          chmod 0755 files/etc/uci-defaults/zz-iptv-http-dir
+
+      - name: Disable automatic update checks until F7610U has its own release channel
+        run: |
+          sed -i "s/option auto_check '1'/option auto_check '0'/" package/utils/fwupdate/files/fwupdate.config
+
+      - name: Compile firmware
+        run: make -j"$(nproc)" V=s
+
+      - name: Collect F7610U images and packages
+        shell: bash
+        run: |
+          shopt -s nullglob
+          target=bin/targets/zx279131/generic
+          factory=("$target"/*f7610u*factory-ubi.bin)
+          upgrade=("$target"/*f7610u*sysupgrade.bin)
+          test "${#factory[@]}" -eq 1
+          test "${#upgrade[@]}" -eq 1
+          test -s "${factory[0]}"
+          test -s "${upgrade[0]}"
+          mkdir -p artifacts
+          cp "${factory[0]}" "${upgrade[0]}" artifacts/
+          for package in zte-core zte-pon-tools luci-app-zte-pon luci-app-fwupdate luci-app-homeproxy luci-theme-carbon; do
+            cp bin/packages/*/*/"$package"-[0-9]*.apk artifacts/
+          done
+          cp "$target"/packages/kmod-zx279131-xpon-*.apk artifacts/
+          cp "$target"/*f7610u*.manifest artifacts/
+          (cd artifacts && sha256sum ./*.bin ./*.apk > SHA256SUMS)
+
+      - name: Upload firmware and packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: f7610u-firmware-${{ github.run_number }}-${{ github.run_attempt }}
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 30

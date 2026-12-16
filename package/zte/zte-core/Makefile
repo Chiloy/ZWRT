@@ -4,7 +4,7 @@ include $(INCLUDE_DIR)/kernel.mk
 
 PKG_NAME:=zte-core
 PKG_VERSION:=1.3
-PKG_RELEASE:=38
+PKG_RELEASE:=39
 PKG_LICENSE:=GPL-2.0-only
 
 PKG_CONFIG_DEPENDS := \
@@ -23,7 +23,7 @@ define Package/zte-core
   SECTION:=utils
   CATEGORY:=Utilities
   TITLE:=ZTE ZX279133/ZX279132 unified C11 multi-call control binary
-  DEPENDS:=@TARGET_zte_zx279133 +kmod-zte-npu +kmod-zte-fnoffload
+  DEPENDS:=@(TARGET_zte_zx279133||TARGET_zx279131) +TARGET_zte:kmod-zte-npu +TARGET_zte:kmod-zte-fnoffload
 endef
 
 define Package/zte-core/description
@@ -35,6 +35,7 @@ endef
 
 ZTE_CORE_ENABLE_PON := $(if $(CONFIG_PACKAGE_zte-pon-tools),1,0)
 ZTE_CORE_ENABLE_FWSLOT := $(if $(CONFIG_PACKAGE_zte-fwslot),1,0)
+ZTE_CORE_PON_ONLY := $(if $(CONFIG_TARGET_zx279131),1,0)
 
 TARGET_CPPFLAGS += -I$(PKG_BUILD_DIR)/include
 
@@ -48,7 +49,7 @@ define Build/Prepare
 	$(CP) $(TOPDIR)/package/zte/zte-pon-tools/src/*.c $(PKG_BUILD_DIR)/pon_ext/
 	$(CP) $(TOPDIR)/package/zte/zte-pon-tools/src/*.h $(PKG_BUILD_DIR)/pon_ext/
 	$(CP) $(TOPDIR)/package/zte/zte-fwslot/src/zte-fwslot.c $(PKG_BUILD_DIR)/fwslot_ext/
-	$(CP) $(LINUX_DIR)/include/uapi/linux/zte_npu_ctl.h $(PKG_BUILD_DIR)/include/linux/zte_npu_ctl.h
+	$(if $(CONFIG_TARGET_zx279131),,$(CP) $(LINUX_DIR)/include/uapi/linux/zte_npu_ctl.h $(PKG_BUILD_DIR)/include/linux/zte_npu_ctl.h)
 	$(CP) $(LINUX_DIR)/include/uapi/linux/zte_pon.h $(PKG_BUILD_DIR)/include/linux/zte_pon.h
 endef
 
@@ -64,13 +65,14 @@ define Build/Compile
 		CPPFLAGS="$(TARGET_CPPFLAGS)" \
 		LDFLAGS="$(TARGET_LDFLAGS)" \
 		ENABLE_PON="$(ZTE_CORE_ENABLE_PON)" \
+		PON_ONLY="$(ZTE_CORE_PON_ONLY)" \
 		ENABLE_FWSLOT="$(ZTE_CORE_ENABLE_FWSLOT)"
 endef
 
 define Package/zte-core/install
 	$(INSTALL_DIR) $(1)/usr/sbin $(1)/usr/libexec
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/zte-core $(1)/usr/sbin/zte-core
-	$(LN) ../sbin/zte-core $(1)/usr/libexec/zx279133-wan-ports
+	$(if $(CONFIG_TARGET_zx279131),,$(LN) ../sbin/zte-core $(1)/usr/libexec/zx279133-wan-ports)
 endef
 
 $(eval $(call BuildPackage,zte-core))
