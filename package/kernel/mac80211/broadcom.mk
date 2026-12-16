@@ -92,7 +92,9 @@ define Download/b43
   URL:=$(PKG_B43_FWV4_SOURCE_URL)
   HASH:=$(PKG_B43_FWV4_HASH)
 endef
+ifneq ($(CONFIG_PACKAGE_kmod-b43),)
 $(eval $(call Download,b43))
+endif
 
 define KernelPackage/b43
   $(call KernelPackage/mac80211/Default)
@@ -375,7 +377,11 @@ define Download/brcmsmac
   URL:=$(PKG_BRCMSMAC_FW_SOURCE_URL)
   HASH:=$(PKG_BRCMSMAC_FW_HASH)
 endef
+ifneq ($(CONFIG_PACKAGE_kmod-brcmsmac),)
+ifeq ($(CONFIG_BRCMSMAC_USE_FW_FROM_WL),y)
 $(eval $(call Download,brcmsmac))
+endif
+endif
 
 define KernelPackage/brcmsmac
   $(call KernelPackage/mac80211/Default)
