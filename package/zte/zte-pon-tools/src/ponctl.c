@@ -753,7 +753,7 @@ static int cmd_status_json(const char *dev_path, const char *pon_cfg_path,
 	struct pon_netdev_stat pon_nd, vlans[16];
 	struct zte_strbuf sb, pond_sb, dp_sb;
 	bool have_drv = false, have_l2br = false, have_epon = false, have_pond, have_dp;
-	char onu_id_buf[32], tag_hex[20];
+	char onu_id_buf[32], tag_hex[20], board[64];
 	size_t nvlan, i;
 	int fd;
 
@@ -799,7 +799,10 @@ static int cmd_status_json(const char *dev_path, const char *pon_cfg_path,
 	zte_bytes_to_hex(info.pon_tag, 8U, tag_hex, false);
 
 	sb_init(&sb, 4096);
-	sb_puts(&sb, "{\"schema_version\":2,\"driver\":{");
+	sb_puts(&sb, "{\"schema_version\":2,\"board\":");
+	read_first_line("/tmp/sysinfo/board_name", board, sizeof(board));
+	sb_put_json_str(&sb, board);
+	sb_puts(&sb, ",\"driver\":{");
 	sb_puts(&sb, "\"present\":");
 	sb_puts(&sb, have_drv ? "true" : "false");
 	sb_puts(&sb, ",\"mode\":");

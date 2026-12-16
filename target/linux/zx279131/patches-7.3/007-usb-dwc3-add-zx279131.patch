@@ -1,0 +1,21 @@
+--- a/drivers/usb/dwc3/Kconfig
++++ b/drivers/usb/dwc3/Kconfig
+@@ -245,1 +245,8 @@
+ endif
++
++config USB_DWC3_ZX279131
++	bool "ZTE ZX279131 DWC3 platform glue"
++	depends on OF && COMMON_CLK
++	help
++	  Say Y here to enable the Synopsys DesignWare USB 3.0 controller
++	  platform glue for the ZTE ZX279131 SoC.
+--- a/drivers/usb/dwc3/Makefile
++++ b/drivers/usb/dwc3/Makefile
+@@ -64,1 +64,2 @@
+ obj-$(CONFIG_USB_DWC3_GOOGLE)		+= dwc3-google.o
++obj-$(CONFIG_USB_DWC3_ZX279131)	+= dwc3-zx279131.o
+--- a/drivers/usb/Makefile
++++ b/drivers/usb/Makefile
+@@ -12,1 +12,2 @@
+ obj-$(CONFIG_USB_DWC3)		+= dwc3/
++obj-$(CONFIG_USB_DWC3_ZX279131) += dwc3/

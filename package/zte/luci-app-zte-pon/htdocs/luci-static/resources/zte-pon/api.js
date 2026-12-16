@@ -424,6 +424,9 @@ function pill(tone, text) {
 
 return baseclass.extend({
 	ensureCss: ensureCss,
+	isZX279131: function(status) {
+		return status.board === 'zte,f7610u' || status.board === 'zte,f7610m0';
+	},
 	parseJsonSafe: parseJsonSafe,
 	execMgr: execMgr,
 	execMgrJson: execMgrJson,

@@ -462,7 +462,7 @@ return view.extend({
 						'class': 'zpon-btn',
 						'click': function() { self.runAction('register', _('Re-register ONU')); }
 					}, _('Re-register')),
-					E('button', {
+					api.isZX279131(st) ? '' : E('button', {
 						'class': 'zpon-btn',
 						'click': function() { self.runAction('calibrate', _('BOSA Calibration')); }
 					}, _('Calibrate BOSA')),
@@ -1076,20 +1076,22 @@ return view.extend({
 							}, isIptvUc ? _('IPTV Service ✓') : _('Bind IPTV')));
 						}
 
-						if (spec.barePon || dsaBlocked) {
-							btns.push(E('button', {
-								'class': 'zpon-btn zpon-btn-xs',
-								'disabled': 'disabled',
-								'title': spec.barePon
-									? _('D-13 optical L2 bridge requires a numerical VLAN ID (1–4094) to build %s.<VID>.').format(baseDev)
-									: _('VLAN %d conflicts with reserved internal switch S-VLANs (%s).').format(spec.vid, (ctx.dsa_reserved_vids || []).join(', '))
-							}, _('Bridge to LAN')));
-						} else {
-							var inBr = findManagedBridgesForVid(spec.vid, false, ctx).length > 0;
-							btns.push(E('button', {
-								'class': 'zpon-btn zpon-btn-xs ' + (inBr ? 'zpon-btn-soft-ok' : ''),
-								'click': function() { self.openBridgeBindModal(f, spec, flows); }
-							}, inBr ? _('Configure Bridge') : _('Bridge to LAN')));
+						if (!api.isZX279131(st)) {
+							if (spec.barePon || dsaBlocked) {
+								btns.push(E('button', {
+									'class': 'zpon-btn zpon-btn-xs',
+									'disabled': 'disabled',
+									'title': spec.barePon
+										? _('D-13 optical L2 bridge requires a numerical VLAN ID (1–4094) to build %s.<VID>.').format(baseDev)
+										: _('VLAN %d conflicts with reserved internal switch S-VLANs (%s).').format(spec.vid, (ctx.dsa_reserved_vids || []).join(', '))
+								}, _('Bridge to LAN')));
+							} else {
+								var inBr = findManagedBridgesForVid(spec.vid, false, ctx).length > 0;
+								btns.push(E('button', {
+									'class': 'zpon-btn zpon-btn-xs ' + (inBr ? 'zpon-btn-soft-ok' : ''),
+									'click': function() { self.openBridgeBindModal(f, spec, flows); }
+								}, inBr ? _('Configure Bridge') : _('Bridge to LAN')));
+							}
 						}
 					} else {
 						if (!iptvInstalled) {
@@ -2898,7 +2900,7 @@ return view.extend({
 			this.buildOpticalCard(st),
 			this.buildTelemetryGrid(st),
 			this.buildFlowsCard(st),
-			this.buildL2BridgeCard(st),
+			api.isZX279131(st) ? '' : this.buildL2BridgeCard(st),
 			this.buildNetdevsCard(st)
 		];
 	},

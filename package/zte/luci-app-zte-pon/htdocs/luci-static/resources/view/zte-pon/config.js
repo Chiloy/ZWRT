@@ -210,6 +210,8 @@ function normalizePonMode(value) {
 }
 
 function resolveSupportedPonModes(data) {
+	if (api.isZX279131(data || {}))
+		return [ 'xgpon', 'xgspon' ];
 	var caps = (data && data.capabilities) || {};
 	var raw = Array.isArray(caps.supported_modes) ? caps.supported_modes : [];
 	var allowed = {};
@@ -349,6 +351,7 @@ return view.extend({
 
 	render: function(data) {
 		this.statusData = data || {};
+		var isZX279131 = api.isZX279131(this.statusData);
 		var fac = this.statusData.factory || {};
 		var netdevs = this.statusData.netdevs || {};
 		var caps = this.statusData.capabilities || {};
@@ -420,10 +423,12 @@ return view.extend({
 		o.validate = validIfname;
 		o.rmempty = true;
 
-		o = s.taboption('general', form.Flag, 'auto_calibrate', _('Auto-Apply BOSA Calibration'),
-			_('Automatically program factory GN28L96/GN28L97 optical lookup tables over I2C on startup.'));
-		o.default = '1';
-		o.rmempty = false;
+		if (!isZX279131) {
+			o = s.taboption('general', form.Flag, 'auto_calibrate', _('Auto-Apply BOSA Calibration'),
+				_('Automatically program factory GN28L96/GN28L97 optical lookup tables over I2C on startup.'));
+			o.default = '1';
+			o.rmempty = false;
+		}
 
 		o = s.taboption('general', form.Value, 'i2c_bus', _('Optical I2C Bus Override'),
 			_('Optional I2C bus number (e.g. 0 or 1). Leave blank to auto-detect the DT i2c-pon bus.'));
@@ -669,9 +674,11 @@ return view.extend({
 		o.depends('mode', 'xgpon');
 		o.depends('mode', 'xgspon');
 		o.value('5', _('5 — Dual Auto (Recommended)'));
-		o.value('0', _('0 — Native Hardware FIFO'));
-		o.value('1', _('1 — UGEM DMA Ring'));
-		o.value('2', _('2 — Hybrid Mirror'));
+		if (!isZX279131) {
+			o.value('0', _('0 — Native Hardware FIFO'));
+			o.value('1', _('1 — UGEM DMA Ring'));
+			o.value('2', _('2 — Hybrid Mirror'));
+		}
 		o.default = '5';
 		o.rmempty = true;
 

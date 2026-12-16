@@ -3,18 +3,21 @@ CC ?= gcc
 LD_CC ?= $(CC)
 CFLAGS ?= -O2
 ENABLE_PON ?= 0
+PON_ONLY ?= 0
 ENABLE_FWSLOT ?= 0
 
 override CFLAGS += -std=c11 -D_GNU_SOURCE -Wall -Wextra \
 	-ffunction-sections -fdata-sections \
 	-DZTE_CORE_MULTICALL=1 \
+	-DZTE_CORE_PON_ONLY=$(PON_ONLY) \
 	-DZTE_CORE_ENABLE_PON=$(ENABLE_PON) \
 	-DZTE_CORE_ENABLE_FWSLOT=$(ENABLE_FWSLOT)
 override LDFLAGS += -Wl,--gc-sections
 
-CORE_OBJS := \
-	zte_core_main.o \
-	zte_core_common.o \
+CORE_OBJS := zte_core_main.o zte_core_common.o
+
+ifneq ($(PON_ONLY),1)
+CORE_OBJS += \
 	npu_qos.o \
 	client_limits.o \
 	wan_ports.o \
@@ -22,6 +25,7 @@ CORE_OBJS := \
 	sqm_hist.o \
 	sqm_ctl.o \
 	sqm-npu-autorate.o
+endif
 
 LIBS :=
 

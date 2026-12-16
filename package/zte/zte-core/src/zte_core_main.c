@@ -10,11 +10,13 @@ struct zc_applet {
 };
 
 static const struct zc_applet g_applets[] = {
+#if !ZTE_CORE_PON_ONLY
 	{ "npu-qos",            npu_qos_main },
 	{ "client-limits",      zte_client_limits_main },
 	{ "zx279133-wan-ports", zx279133_wan_ports_main },
 	{ "sqm-npu-ctl",        sqm_npu_ctl_main },
 	{ "sqm-npu-autorate",   sqm_npu_autorate_main },
+#endif
 #if defined(ZTE_CORE_ENABLE_PON) && ZTE_CORE_ENABLE_PON
 	{ "zte-pond",           zte_pond_main },
 	{ "zte-pondctl",        zte_pond_main },
