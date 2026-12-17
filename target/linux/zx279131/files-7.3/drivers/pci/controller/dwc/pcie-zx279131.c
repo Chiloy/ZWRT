@@ -229,6 +229,8 @@ static int zx279131_pcie_probe(struct platform_device *pdev)
 	if (!zp->sysctrl || !zp->topcrm || !zp->pinmux || !zp->cci)
 		return -ENOMEM;
 
+	/* This platform exposes no host eDMA interrupts. */
+	dw_pcie_cap_set(&zp->pci, NO_EDMA);
 	zp->pci.dev = dev;
 	zp->pci.ops = &zx279131_dw_pcie_ops;
 	zp->pci.pp.ops = &zx279131_pcie_host_ops;

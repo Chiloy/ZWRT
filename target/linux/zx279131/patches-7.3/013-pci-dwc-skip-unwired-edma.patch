@@ -1,0 +1,22 @@
+--- a/drivers/pci/controller/dwc/pcie-designware.h
++++ b/drivers/pci/controller/dwc/pcie-designware.h
+@@ -59,6 +59,7 @@
+ #define DW_PCIE_CAP_REQ_RES		0
+ #define DW_PCIE_CAP_IATU_UNROLL		1
+ #define DW_PCIE_CAP_CDM_CHECK		2
++#define DW_PCIE_CAP_NO_EDMA		3
+ 
+ #define dw_pcie_cap_is(_pci, _cap) \
+ 	test_bit(DW_PCIE_CAP_ ## _cap, &(_pci)->caps)
+--- a/drivers/pci/controller/dwc/pcie-designware.c
++++ b/drivers/pci/controller/dwc/pcie-designware.c
+@@ -1178,6 +1178,9 @@
+ {
+ 	int ret;
+ 
++	if (dw_pcie_cap_is(pci, NO_EDMA))
++		return 0;
++
+ 	/* Don't fail if no eDMA was found (for the backward compatibility) */
+ 	ret = dw_pcie_edma_find_chip(pci);
+ 	if (ret)

@@ -197,6 +197,7 @@
 
 		wifi@0,0 {
 			compatible = "mediatek,mt76";
+			mediatek,eeprom-firmware = "mediatek/zte-zx279131-mt7916-eeprom.bin";
 			reg = <0x0000 0 0 0 0>;
 		};
 	};

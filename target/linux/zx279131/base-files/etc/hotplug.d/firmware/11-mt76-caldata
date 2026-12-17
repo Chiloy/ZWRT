@@ -57,7 +57,7 @@ zte_paramtag_read_mac() {
 	[ -n "$mac" ] && echo "$mac"
 }
 
-[ "$FIRMWARE" = "mediatek/mt7916_eeprom.bin" ] || exit 1
+[ "$FIRMWARE" = "mediatek/zte-zx279131-mt7916-eeprom.bin" ] || exit 1
 
 case "$(board_name)" in
 zte,f7610m0|\
@@ -85,7 +85,7 @@ zte,f7610u)
 	umount "$mnt" 2>/dev/null
 	rmdir "$mnt" 2>/dev/null
 
-	if ! caldata_valid "1679" "$tmp_ee"; then
+	if [ "$(wc -c < "$tmp_ee")" -ne 4096 ] || ! caldata_valid "1679" "$tmp_ee"; then
 		rm -f "$tmp_ee"
 		caldata_die "invalid MT7916 eeprom magic in caldata"
 	fi

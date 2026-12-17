@@ -1085,7 +1085,7 @@ static int zx_port_open(struct net_device *ndev)
 	mutex_unlock(&eth->open_lock);
 
 	netif_start_queue(ndev);
-	mod_delayed_work(system_wq, &eth->phy_work, 0);
+	mod_delayed_work(system_percpu_wq, &eth->phy_work, 0);
 	return 0;
 }
 
@@ -1485,8 +1485,7 @@ static int zx_idm_init(struct platform_device *pdev, struct zx_eth *eth)
 	eth->idm_napi_dev = alloc_netdev_dummy(0);
 	if (!eth->idm_napi_dev)
 		return -ENOMEM;
-	netif_napi_add_weight(eth->idm_napi_dev, &eth->idm_napi,
-			      zx_idm_poll, 256);
+	netif_napi_add(eth->idm_napi_dev, &eth->idm_napi, zx_idm_poll);
 
 	{
 		struct page_pool_params pp_params = {
