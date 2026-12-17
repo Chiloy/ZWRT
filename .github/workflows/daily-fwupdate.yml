@@ -24,6 +24,21 @@ jobs:
           ref: next
           fetch-depth: 0
 
+      - name: Fetch upstream ZWRT next
+        id: upstream
+        run: |
+          config_commit="$(git rev-parse HEAD)"
+          git remote add zwrt-upstream https://github.com/fxfall/ZWRT.git
+          git fetch --no-tags zwrt-upstream refs/heads/next:refs/remotes/zwrt-upstream/next
+          git switch -c zwrt-build --track zwrt-upstream/next
+          git restore --source="$config_commit" --worktree -- \
+            .github/configs/f7005tv3.config \
+            .github/scripts/homeproxy-region-sync.sh
+          source_commit="$(git rev-parse HEAD)"
+          echo "Building fxfall/ZWRT next at $source_commit with fork configuration $config_commit"
+          echo "source_commit=$source_commit" >> "$GITHUB_OUTPUT"
+          echo "config_commit=$config_commit" >> "$GITHUB_OUTPUT"
+
       - name: Install build dependencies
         run: |
           sudo apt-get update
@@ -194,6 +209,8 @@ jobs:
       - name: Publish latest release for fwupdate
         env:
           GH_TOKEN: ${{ github.token }}
+          SOURCE_COMMIT: ${{ steps.upstream.outputs.source_commit }}
+          CONFIG_COMMIT: ${{ steps.upstream.outputs.config_commit }}
         run: |
           revision="$(./scripts/getver.sh)"
           case "$revision" in
@@ -213,9 +230,9 @@ jobs:
             if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
                gh release create "$tag" \
                  --repo "$GITHUB_REPOSITORY" \
-                 --target "$(git rev-parse HEAD)" \
+                 --target "$CONFIG_COMMIT" \
                  --title "F7005TV3 ${revision}" \
-                 --notes "Daily build from the next branch. Firmware revision: ${revision}." \
+                 --notes "Upstream fxfall/ZWRT next: ${SOURCE_COMMIT}. Fork configuration: ${CONFIG_COMMIT}. Firmware revision: ${revision}." \
                  --latest; then
               break
             fi
