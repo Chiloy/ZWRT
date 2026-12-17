@@ -352,15 +352,16 @@ static int zx_zte_datapath(struct zx_xpon *xpon, const struct zte_pon_datapath *
 
 		if (f->vlan_act != ZTE_PON_VLAN_PASS || f->aes_enable ||
 		    f->uni_vid != f->ani_vid ||
-		    !f->pbit_mask || f->gem_id > 4095 ||
-		    (f->multicast ? f->alloc_id != 0xffff :
+		    !f->pbit_mask || f->gem_id == 0xffff ||
+		    (f->multicast ? (f->alloc_id != 0 && f->alloc_id != 0xffff) :
 		     f->alloc_id > 0x3fff) ||
 		    f->uni_vid == ZTE_PON_VLAN_UNTAGGED ||
 		    (f->uni_vid > 4094 && f->uni_vid != ZTE_PON_VLAN_UNSPEC)) {
 			ret = -EOPNOTSUPP;
 			goto out;
 		}
-		entries[i].alloc_id = f->alloc_id;
+		/* OMCI uses zero for multicast; the native driver uses 0xffff. */
+		entries[i].alloc_id = f->multicast ? 0xffff : f->alloc_id;
 		entries[i].gem_id = f->gem_id;
 		entries[i].vlan_id = f->uni_vid;
 		entries[i].pbit_mask = f->pbit_mask;
