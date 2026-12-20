@@ -32,8 +32,7 @@ jobs:
           git fetch --no-tags zwrt-upstream refs/heads/next:refs/remotes/zwrt-upstream/next
           git switch -c zwrt-build --track zwrt-upstream/next
           git restore --source="$config_commit" --worktree -- \
-            .github/configs/f7005tv3.config \
-            .github/scripts/homeproxy-region-sync.sh
+            .github/configs/f7005tv3.config
           source_commit="$(git rev-parse HEAD)"
           echo "Building fxfall/ZWRT next at $source_commit with fork configuration $config_commit"
           echo "source_commit=$source_commit" >> "$GITHUB_OUTPUT"
@@ -68,27 +67,6 @@ jobs:
             | tar -xz -C package/utils/luci-theme-carbon --strip-components=1
           test -f package/utils/luci-theme-carbon/Makefile
 
-      - name: Add HomeProxy country URLTest sync for this build
-        run: |
-          homeproxy=feeds/luci/applications/luci-app-homeproxy
-          mkdir -p "$homeproxy/root/usr/sbin"
-          install -m 0755 .github/scripts/homeproxy-region-sync.sh \
-            "$homeproxy/root/usr/sbin/homeproxy-region-sync"
-          python3 - <<'PY'
-          from pathlib import Path
-
-          source = Path('feeds/luci/applications/luci-app-homeproxy/root/etc/homeproxy/scripts/update_subscriptions.uc')
-          content = source.read_text()
-          anchor = "\tuci.commit(uciconfig);\n\n\tlet need_restart = (via_proxy !== '1');"
-          assert content.count(anchor) == 1, 'HomeProxy subscription updater changed upstream'
-          content = content.replace(anchor,
-              "\tuci.commit(uciconfig);\n\n"
-              "\tif (system('/usr/sbin/homeproxy-region-sync') != 0)\n"
-              "\t\tlog('Failed to synchronize country URLTest groups.');\n\n"
-              "\tlet need_restart = (via_proxy !== '1');")
-          source.write_text(content)
-          PY
-
       - name: Apply local F7005TV3 configuration
         run: |
           cp .github/configs/f7005tv3.config .config
@@ -114,7 +92,12 @@ jobs:
           grep -qx 'CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005tv3=y' .config
           grep -qx 'CONFIG_TARGET_PROFILE="DEVICE_zte_f7005tv3"' .config
           grep -qx 'CONFIG_PACKAGE_luci-app-fwupdate=y' .config
-          grep -qx 'CONFIG_PACKAGE_luci-app-homeproxy=y' .config
+          grep -qx 'CONFIG_PACKAGE_luci-app-prism=y' .config
+          grep -qx 'CONFIG_PACKAGE_rpcd=y' .config
+          if grep -Eq '^CONFIG_PACKAGE_(luci-app-homeproxy|luci-i18n-homeproxy-[^=]+)=([ym])$' .config; then
+            echo "::error::HomeProxy is still selected"
+            exit 1
+          fi
           grep -qx 'CONFIG_PACKAGE_luci-app-wol=y' .config
           grep -qx 'CONFIG_PACKAGE_luci-i18n-wol-zh-cn=y' .config
           grep -qx 'CONFIG_PACKAGE_etherwake=y' .config
@@ -191,11 +174,11 @@ jobs:
           find bin/targets/zte/zx279133 -maxdepth 1 -type f -name '*f7005tv3*sysupgrade*' \
             -exec cp -v {} artifacts/ \;
           find bin/packages -type f \( -name 'luci-app-fwupdate*.apk' \
-            -o -name 'luci-app-homeproxy*.apk' -o -name 'luci-theme-carbon*.apk' \) \
+            -o -name 'luci-app-prism*.apk' -o -name 'luci-theme-carbon*.apk' \) \
             -exec cp -v {} artifacts/ \;
           test -n "$(find artifacts -maxdepth 1 -name '*f7005tv3*sysupgrade*' -print -quit)"
           test -n "$(find artifacts -maxdepth 1 -name 'luci-app-fwupdate*' -print -quit)"
-          test -n "$(find artifacts -maxdepth 1 -name 'luci-app-homeproxy*' -print -quit)"
+          test -n "$(find artifacts -maxdepth 1 -name 'luci-app-prism*' -print -quit)"
           test -n "$(find artifacts -maxdepth 1 -name 'luci-theme-carbon*' -print -quit)"
 
       - name: Upload firmware and packages
