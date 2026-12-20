@@ -41,7 +41,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  obj-$(CONFIG_ZTE_ZX279133_RTL8372N) += zx279133-rtl8372n.o
 --- a/drivers/net/ethernet/zte/zx279133.h
 +++ b/drivers/net/ethernet/zte/zx279133.h
-@@ -150,6 +150,8 @@
+@@ -151,6 +151,8 @@
  #define ZFP_TNL_RET_WORDS			4U
  #define ZFP_TNL_RSS_BODY_PC			11200U
  #define ZFP_TNL_RSS_BODY_WORDS			116U
@@ -50,7 +50,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  #define ZFP_TUN_PC				11800U
  #define ZFP_TUN_WORDS				56U
  #define ZFP_FRAG_PC				11856U
-@@ -293,6 +295,9 @@
+@@ -294,6 +296,9 @@
  #define ZX279133_ZX201_FTTR_UNI_PORT	56U
  #define ZX279133_ZX201_UNI_PORT		57U
  #define ZX279133_ZX201_RJ45_RX_PORT	58U
@@ -60,7 +60,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  #define ZX279133_DATAPATH_USER_WAN	BIT(0)
  #define ZX279133_DATAPATH_USER_LAN	BIT(1)
  #define ZX279133_DATAPATH_USER_PORT(p)	BIT(2 + (p))
-@@ -1120,7 +1125,7 @@
+@@ -1121,7 +1126,7 @@
  	bool hl_saved;
  };
  
@@ -69,7 +69,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  #define ZX279133_MAX_L2BR_DIAGS		8
  
  enum zx279133_l2br_reject_reason {
-@@ -1245,8 +1250,39 @@
+@@ -1246,8 +1251,39 @@
  	bool woe_ext_desc_32b;
  	bool zx201_tagging;
  	bool companion_miniolt;
@@ -109,7 +109,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  	u8 primary_xmac_index;
  	u8 primary_hw_port;
  	struct zx279133_phys_port phys_ports[ZX279133_MAX_PHYS_PORTS];
-@@ -1432,6 +1468,14 @@
+@@ -1433,6 +1469,14 @@
  		u64 key;
  		unsigned long stamp;
  	} tun_sta_cache[2][16];
@@ -124,7 +124,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  	u32 rx_hash_loads;
  	u8 rx_rss_map[2]; /* WAN, LAN: each bit selects one Linux RX queue. */
  	u8 saved_rx_rss_map[2];
-@@ -1590,8 +1634,11 @@
+@@ -1594,8 +1638,11 @@
  	words[1] = 0x0000ffffU;
  	words[2] = 0xffffffffU;
  	words[3] = 0x00003fffU;
@@ -137,7 +137,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  }
  
  static inline bool zx279133_is_pon_hw_port(const struct zx279133_eth *eth,
-@@ -1619,19 +1666,25 @@
+@@ -1623,19 +1670,25 @@
  	}
  
  	primary_first = eth->ndev && !strcmp(eth->ndev->name, "lan1");
@@ -166,7 +166,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  			hwp = (step < ARRAY_SIZE(eth->phys_ports)) ?
  			      eth->phys_ports[step].hw_port :
  			      eth->primary_hw_port;
-@@ -1889,7 +1942,13 @@
+@@ -1893,7 +1946,13 @@
  void zx279133_xmac_stats_work(struct work_struct *work);
  
  bool zx279133_wan_mac_admitted(struct zx279133_eth *eth, const u8 *mac);
@@ -180,7 +180,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  int zx279133_hardware_prepare(struct zx279133_eth *eth);
  int zx279133_vlan_config_sync(struct zx279133_eth *eth,
  			      const unsigned long *vids);
-@@ -1901,6 +1960,31 @@
+@@ -1905,6 +1964,31 @@
  void zx279133_miniolt_update_carrier(struct zx279133_eth *eth);
  int zx279133_miniolt_register(struct zx279133_eth *eth);
  int zx279133_companion_lan_register(struct zx279133_eth *eth);
@@ -1468,7 +1468,7 @@ Signed-off-by: ZWRT Team <dev@zwrt.org>
  				if (!zx279133_flow_entry_remove(o, entry, index,
 --- a/drivers/net/ethernet/zte/zx279133-wifi.c
 +++ b/drivers/net/ethernet/zte/zx279133-wifi.c
-@@ -1273,6 +1273,10 @@
+@@ -1290,6 +1290,10 @@
  	struct zx279133_wifi_slot *slot = NULL;
  	unsigned int i, want_parity;
  	bool was_up, now_up, now_wan;
