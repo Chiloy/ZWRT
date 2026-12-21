@@ -54,10 +54,35 @@ jobs:
           restore-keys: |
             zwrt-downloads-${{ runner.os }}-
 
-      - name: Update and install feeds
+      - name: Update and install selected feeds
         run: |
           ./scripts/feeds update -a
-          ./scripts/feeds install -a
+          python3 - <<'PY'
+          import shutil
+          shutil.rmtree('package/feeds', ignore_errors=True)
+          PY
+          python3 - <<'PY'
+          from pathlib import Path
+
+          config = Path('.github/configs/f7005tv3.config').read_text().splitlines()
+          excluded = {'rtp2httpd', 'luci-app-rtp2httpd', 'luci-theme-carbon'}
+          selected = {
+              line[len('CONFIG_PACKAGE_'):-2]
+              for line in config
+              if line.startswith('CONFIG_PACKAGE_') and line.endswith(('=y', '=m'))
+          } - excluded
+          candidates = set()
+          for makefile in Path('feeds').glob('*/**/Makefile'):
+              if makefile.parent.name in selected:
+                  candidates.add(makefile.parent.name)
+          Path('/tmp/selected-feed-packages').write_text(
+              '\n'.join(sorted(candidates)) + ('\n' if candidates else '')
+          )
+          print(f'Installing {len(candidates)} selected feed packages')
+          PY
+          if [ -s /tmp/selected-feed-packages ]; then
+            ./scripts/feeds install $(cat /tmp/selected-feed-packages)
+          fi
 
       - name: Fetch Carbon theme
         run: |
@@ -93,7 +118,7 @@ jobs:
           grep -qx 'CONFIG_TARGET_PROFILE="DEVICE_zte_f7005tv3"' .config
           grep -qx 'CONFIG_PACKAGE_luci-app-fwupdate=y' .config
           grep -qx 'CONFIG_PACKAGE_luci-app-prism=y' .config
-          grep -qx 'CONFIG_PACKAGE_sing-box=y' .config
+          grep -qx '# CONFIG_PACKAGE_sing-box is not set' .config
           grep -qx 'CONFIG_PACKAGE_rpcd=y' .config
           if grep -Eq '^CONFIG_PACKAGE_(luci-app-homeproxy|luci-i18n-homeproxy-[^=]+)=([ym])$' .config; then
             echo "::error::HomeProxy is still selected"
