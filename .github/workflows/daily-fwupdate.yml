@@ -93,6 +93,7 @@ jobs:
           grep -qx 'CONFIG_TARGET_PROFILE="DEVICE_zte_f7005tv3"' .config
           grep -qx 'CONFIG_PACKAGE_luci-app-fwupdate=y' .config
           grep -qx 'CONFIG_PACKAGE_luci-app-prism=y' .config
+          grep -qx 'CONFIG_PACKAGE_sing-box=y' .config
           grep -qx 'CONFIG_PACKAGE_rpcd=y' .config
           if grep -Eq '^CONFIG_PACKAGE_(luci-app-homeproxy|luci-i18n-homeproxy-[^=]+)=([ym])$' .config; then
             echo "::error::HomeProxy is still selected"
@@ -104,6 +105,23 @@ jobs:
           grep -qx 'CONFIG_PACKAGE_luci-theme-carbon=y' .config
           ! grep -qx 'CONFIG_PACKAGE_rtp2httpd=y' .config
           ! grep -qx 'CONFIG_PACKAGE_luci-app-rtp2httpd=y' .config
+
+      - name: Default Prism to the bundled sing-box core
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          config = Path('package/fxfall/luci-app-prism/root/etc/config/prism')
+          content, count = re.subn(
+              r"(?m)^([ \t]*option core_type )'[^']+'$",
+              r"\g<1>'singbox'",
+              config.read_text(),
+          )
+          if count != 1:
+              raise SystemExit('Expected one Prism core_type setting')
+          config.write_text(content)
+          PY
 
       - name: Make Carbon the default theme in the firmware
         run: |
