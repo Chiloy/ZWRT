@@ -5,6 +5,12 @@ on:
     # GitHub Actions schedules use UTC; this runs daily at 01:00 China time.
     - cron: '0 17 * * *'
   workflow_dispatch:
+  push:
+    branches:
+      - next
+    paths:
+      - .github/configs/f7005tv3.config
+      - .github/workflows/daily-fwupdate.yml
 
 permissions:
   contents: write
@@ -118,7 +124,10 @@ jobs:
           grep -qx 'CONFIG_TARGET_PROFILE="DEVICE_zte_f7005tv3"' .config
           grep -qx 'CONFIG_PACKAGE_luci-app-fwupdate=y' .config
           grep -qx 'CONFIG_PACKAGE_luci-app-prism=y' .config
-          grep -qx '# CONFIG_PACKAGE_sing-box is not set' .config
+          if grep -Eq '^CONFIG_PACKAGE_sing-box=([ym])$' .config; then
+            echo "::error::The standard sing-box package must stay disabled; Prism bundles the ZTE core."
+            exit 1
+          fi
           grep -qx 'CONFIG_PACKAGE_rpcd=y' .config
           if grep -Eq '^CONFIG_PACKAGE_(luci-app-homeproxy|luci-i18n-homeproxy-[^=]+)=([ym])$' .config; then
             echo "::error::HomeProxy is still selected"
