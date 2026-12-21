@@ -123,6 +123,75 @@ jobs:
           config.write_text(content)
           PY
 
+      - name: Bundle upstream author's ZTE sing-box core
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import gzip
+          import hashlib
+          import json
+          import os
+          import re
+          import stat
+          import urllib.request
+          from pathlib import Path
+          from urllib.parse import urlparse
+
+          repository = 'v62p7w24s9-pixel/sing-box-zte'
+          api_url = f'https://api.github.com/repos/{repository}/releases/latest'
+          api_headers = {
+              'Accept': 'application/vnd.github+json',
+              'X-GitHub-Api-Version': '2022-11-28',
+          }
+          if os.environ.get('GITHUB_TOKEN'):
+              api_headers['Authorization'] = f"Bearer {os.environ['GITHUB_TOKEN']}"
+          request = urllib.request.Request(api_url, headers=api_headers)
+          with urllib.request.urlopen(request, timeout=30) as response:
+              release = json.load(response)
+
+          asset_pattern = re.compile(r'^sing-box-linux-arm64-[^/]+\.gz$')
+          assets = {asset['name']: asset for asset in release.get('assets', [])}
+          candidates = [name for name in assets if asset_pattern.fullmatch(name)]
+          if len(candidates) != 1 or 'SHA256SUMS' not in assets:
+              raise SystemExit('Latest sing-box-zte release lacks one ARM64 gzip asset or SHA256SUMS')
+
+          core_name = candidates[0]
+          core_url = assets[core_name]['browser_download_url']
+          sums_url = assets['SHA256SUMS']['browser_download_url']
+          for url in (core_url, sums_url):
+              parsed = urlparse(url)
+              if parsed.scheme != 'https' or parsed.hostname != 'github.com' or not parsed.path.startswith(f'/{repository}/releases/download/'):
+                  raise SystemExit(f'Refusing unexpected release asset URL: {url}')
+
+          def download(url):
+              with urllib.request.urlopen(url, timeout=120) as response:
+                  return response.read(64 * 1024 * 1024 + 1)
+
+          compressed = download(core_url)
+          checksums = download(sums_url)
+          if len(compressed) > 64 * 1024 * 1024 or len(checksums) > 1024 * 1024:
+              raise SystemExit('Release asset exceeds expected size')
+          expected = None
+          for line in checksums.decode('utf-8').splitlines():
+              fields = line.strip().split()
+              if len(fields) == 2 and fields[1].lstrip('*') == core_name:
+                  expected = fields[0].lower()
+                  break
+          if not expected or hashlib.sha256(compressed).hexdigest() != expected:
+              raise SystemExit(f'SHA-256 verification failed for {core_name}')
+
+          core = gzip.decompress(compressed)
+          if len(core) < 64 or core[:4] != b'\x7fELF' or core[4] != 2 or core[5] != 1 or core[18:20] != b'\xb7\x00':
+              raise SystemExit(f'{core_name} is not a little-endian AArch64 ELF executable')
+
+          destination = Path('files/etc/prism/core/sing-box')
+          destination.parent.mkdir(parents=True, exist_ok=True)
+          destination.write_bytes(core)
+          destination.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IXUSR | stat.S_IRGRP | stat.S_IXGRP | stat.S_IROTH | stat.S_IXOTH)
+          print(f"Bundled {repository} {release['tag_name']} as {destination} ({len(core)} bytes)")
+          PY
+
       - name: Make Carbon the default theme in the firmware
         run: |
           mkdir -p files/etc/uci-defaults
