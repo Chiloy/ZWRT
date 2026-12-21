@@ -1918,6 +1918,61 @@ int zte_detect_active_pon_mode(const char *pon_cfg_path)
 	return mode;
 }
 
+bool zte_has_dual_bob_optics(void)
+{
+	static const char * const dt_paths[] = {
+		"/sys/firmware/devicetree/base/soc/ethernet@19000000/pon/zte,gpon-i2c",
+		"/sys/firmware/devicetree/base/soc/ethernet@19000000/pon/gpon-txp-gpios",
+		"/sys/firmware/devicetree/base/soc/ethernet@19000000/pon/gpon-mux-gpios",
+		"/sys/firmware/devicetree/base/soc/nppt@19000000/pon/zte,gpon-i2c",
+		"/sys/firmware/devicetree/base/soc/nppt@19000000/pon/gpon-txp-gpios",
+		"/sys/firmware/devicetree/base/soc/nppt@19000000/pon/gpon-mux-gpios",
+		"/proc/device-tree/soc/ethernet@19000000/pon/zte,gpon-i2c",
+		"/proc/device-tree/soc/ethernet@19000000/pon/gpon-txp-gpios",
+		"/proc/device-tree/soc/ethernet@19000000/pon/gpon-mux-gpios",
+		"/proc/device-tree/soc/nppt@19000000/pon/zte,gpon-i2c",
+		"/proc/device-tree/soc/nppt@19000000/pon/gpon-txp-gpios",
+		"/proc/device-tree/soc/nppt@19000000/pon/gpon-mux-gpios",
+	};
+	size_t i;
+
+	for (i = 0; i < sizeof(dt_paths) / sizeof(dt_paths[0]); i++) {
+		if (access(dt_paths[i], F_OK) == 0)
+			return true;
+	}
+	return false;
+}
+
+uint8_t zte_default_pon_mode(void)
+{
+	return zte_has_dual_bob_optics() ?
+	       ZTE_PON_MODE_GPON : ZTE_PON_MODE_XGPON;
+}
+
+bool zte_has_aux_bob_epon(void)
+{
+	static const char * const dt_paths[] = {
+		"/sys/firmware/devicetree/base/soc/ethernet@19000000/pon/zte,aux-bob-epon",
+		"/sys/firmware/devicetree/base/soc/nppt@19000000/pon/zte,aux-bob-epon",
+		"/proc/device-tree/soc/ethernet@19000000/pon/zte,aux-bob-epon",
+		"/proc/device-tree/soc/nppt@19000000/pon/zte,aux-bob-epon",
+	};
+	size_t i;
+
+	for (i = 0; i < sizeof(dt_paths) / sizeof(dt_paths[0]); i++) {
+		if (access(dt_paths[i], F_OK) == 0)
+			return true;
+	}
+	return false;
+}
+
+bool zte_mode_uses_aux_bob(int mode)
+{
+	if (mode == ZTE_PON_MODE_GPON)
+		return true;
+	return mode == ZTE_PON_MODE_EPON && zte_has_aux_bob_epon();
+}
+
 int zte_find_active_pon_i2c_bus(int mode_hint)
 {
 	int gpon_bus = zte_find_gpon_i2c_bus();
@@ -1926,7 +1981,7 @@ int zte_find_active_pon_i2c_bus(int mode_hint)
 		int mode = mode_hint >= 0 ? mode_hint :
 			   zte_detect_active_pon_mode(NULL);
 
-		if (mode == ZTE_PON_MODE_GPON)
+		if (zte_mode_uses_aux_bob(mode))
 			return gpon_bus;
 	}
 	return zte_find_pon_i2c_bus();
@@ -2627,8 +2682,8 @@ int zte_load_uci_cfg(const char *pon_cfg_path, const char *legacy_zte_cfg_path,
 		return -EINVAL;
 	memset(out, 0, sizeof(*out));
 
-	out->enabled = false;
-	out->pon_mode = ZTE_PON_MODE_XGPON;
+	out->enabled = true;
+	out->pon_mode = zte_default_pon_mode();
 	out->omci_tx_mode = 5;
 	out->omci_ik_mode = ZTE_PON_IK_AFTER_NEXT_TX;
 	out->i2c_bus = -1;

@@ -34,9 +34,8 @@ define Device/zte_g100s-17n3
 	iw \
 	iwinfo \
 	zte-fttrd \
-	zte-meshd \
 	luci-app-zte-fttr \
-	luci-app-zte-mesh
+	$(ZTE_WIFI_MESH_PACKAGES)
   IMAGES :=
   SUPPORTED_DEVICES := zte,g100s-17n3 zte,zxen-g100s-17n3
 endef
