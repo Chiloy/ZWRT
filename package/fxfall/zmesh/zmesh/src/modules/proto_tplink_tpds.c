@@ -1451,13 +1451,30 @@ static const char *tp_auth_str_from_akm(uint8_t akm_mask, bool compat_psk)
 
 static int tp_fmt_host_band_fields(char *dst, size_t cap,
 				   const struct zmesh_mod_host_api *host,
-				   bool is_bs, bool bs_en, bool compat_psk)
+				   bool is_bs, bool bs_en, bool is_5g, bool compat_psk)
 {
 	char essid[132], ekey[132];
-	const char *ssid = (host && host->ssid[0] != '\0') ? host->ssid : "ZWRT";
-	const char *key = (host && !(host->akm_mask & 0x04U)) ? host->passphrase : "";
-	bool has_key = (key[0] != '\0');
+	const char *ssid = "ZWRT";
+	const char *key = "";
+	uint8_t akm = 0x01U;
+	bool has_key;
 	int n;
+
+	if (host) {
+		ssid = (host->ssid[0] != '\0') ? host->ssid : "ZWRT";
+		akm = host->akm_mask;
+		key = host->passphrase;
+		if (is_5g && host->split_band && host->ssid_5g[0] != '\0') {
+			ssid = host->ssid_5g;
+			if (host->passphrase_5g[0] != '\0')
+				key = host->passphrase_5g;
+			if (host->akm_mask_5g != 0U)
+				akm = host->akm_mask_5g;
+		}
+		if (akm & 0x04U)
+			key = "";
+	}
+	has_key = (key[0] != '\0');
 
 	zmesh_json_escape(essid, sizeof(essid), ssid);
 	zmesh_json_escape(ekey, sizeof(ekey), key);
@@ -1469,7 +1486,7 @@ static int tp_fmt_host_band_fields(char *dst, size_t cap,
 				     "\"ssid\":\"%s\",\"ssidbrd\":\"1\","
 				     "\"encryption\":\"1\",\"key\":\"%s\",\"auth\":\"%s\",\"cipher\":\"1\"",
 				     bs_en ? "1" : "0", essid, ekey,
-				     tp_auth_str_from_akm(host ? host->akm_mask : 0x01U, compat_psk));
+				     tp_auth_str_from_akm(akm, compat_psk));
 		} else {
 			n = snprintf(dst, cap,
 				     "\"bs_enable\":\"%s\",\"wifi_enable\":\"1\","
@@ -1483,7 +1500,7 @@ static int tp_fmt_host_band_fields(char *dst, size_t cap,
 				     "\"enable\":\"1\",\"ssid\":\"%s\",\"ssidbrd\":\"1\","
 				     "\"encryption\":\"1\",\"key\":\"%s\",\"auth\":\"%s\",\"cipher\":\"1\"",
 				     essid, ekey,
-				     tp_auth_str_from_akm(host ? host->akm_mask : 0x01U, compat_psk));
+				     tp_auth_str_from_akm(akm, compat_psk));
 		} else {
 			n = snprintf(dst, cap,
 				     "\"enable\":\"1\",\"ssid\":\"%s\",\"ssidbrd\":\"1\","
@@ -1501,13 +1518,15 @@ static int tp_build_wireless_json(const struct zmesh_mod_host_api *host,
 {
 	char f_bs[340], f_2g[320], f_5g[320];
 	int n_bs = 0, n_2g, n_5g, jn = -1;
+	bool bs_en;
 
 	if (!host || !out || out_cap == 0U)
 		return -1;
+	bs_en = !host->split_band;
 	if (!bands_only)
-		n_bs = tp_fmt_host_band_fields(f_bs, sizeof(f_bs), host, true, true, compat_psk);
-	n_2g = tp_fmt_host_band_fields(f_2g, sizeof(f_2g), host, false, false, compat_psk);
-	n_5g = tp_fmt_host_band_fields(f_5g, sizeof(f_5g), host, false, false, compat_psk);
+		n_bs = tp_fmt_host_band_fields(f_bs, sizeof(f_bs), host, true, bs_en, false, compat_psk);
+	n_2g = tp_fmt_host_band_fields(f_2g, sizeof(f_2g), host, false, false, false, compat_psk);
+	n_5g = tp_fmt_host_band_fields(f_5g, sizeof(f_5g), host, false, false, true, compat_psk);
 
 	if ((!bands_only && (n_bs <= 0 || (size_t)n_bs >= sizeof(f_bs))) ||
 	    n_2g <= 0 || (size_t)n_2g >= sizeof(f_2g) ||
@@ -4197,13 +4216,15 @@ static int tp_process_tlvs(const struct zmesh_mod_host_api *host,
 					if (m_cand[0])
 						tp_copy_str(node->model, sizeof(node->model), m_cand);
 				} else if (sub == 0x6AU) {
-					if (peer->sub6a_len + (size_t)sl <= sizeof(peer->sub6a_buf)) {
-						memcpy(peer->sub6a_buf + peer->sub6a_len, v + 6U, sl);
-						peer->sub6a_len += sl;
+					if (was_decrypted) {
+						if (peer->sub6a_len + (size_t)sl <= sizeof(peer->sub6a_buf)) {
+							memcpy(peer->sub6a_buf + peer->sub6a_len, v + 6U, sl);
+							peer->sub6a_len += sl;
+						}
+						handled = true;
 					}
-					handled = true;
 				} else if (sub == 0x53U || sub == 0x55U || sub == 0x57U ||
-					   sub == 0x60U || sub == 0x62U) {
+					   (was_decrypted && (sub == 0x60U || sub == 0x62U))) {
 					tp_handle_vendor_sub(host, peer, node, src_mac, mid,
 							     sub, v + 6U, sl);
 					handled = true;

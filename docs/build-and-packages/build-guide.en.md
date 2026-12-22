@@ -44,6 +44,7 @@ cd ZWRT
 | :--- | :--- | :--- | :--- |
 | **`ZTE SoCs`** | **`ZX279133 based boards`** | `CONFIG_TARGET_zte_zx279133_DEVICE_<slug>=y` | All **29** NPU-accelerated **`ZX279133` (dual-core A53)** and **`ZX279132` (quad-core A53)** routers & PON ONUs |
 | **`ZTE ZX279131`** | **`Generic ZX279131 boards`** | `CONFIG_TARGET_zx279131_generic_DEVICE_<slug>=y` | Standalone **`ZX279131`** PP/SW + TC flower hardware-offloaded PON ONUs (`ruijie_t60g`) |
+| **`ZTE ZX279128`** | **`Generic ZX279128 boards`** | `CONFIG_TARGET_zx279128_generic_DEVICE_<slug>=y` | Standalone **`ZX279128S`** (ARMv7 dual-core A9) PPE + TC flower hardware-offloaded gateways (`zte_zxhn-z500`) |
 
 ### 3.2 Option A: Interactive `make menuconfig` (Recommended)
 
@@ -108,5 +109,6 @@ make -j$(nproc)
      CONFIG_PACKAGE_wpad-openssl=y
      CONFIG_PACKAGE_zte-wlan-caldata=y
      ```
-3. **7 `IMAGES :=` RAM-Boot-Only Profiles**:
-   - `cmcc_fxm6000`, `cmdc_dcmg150`, `star_sg651h`, `star_sg659hz`, `zte_g100s-17n3`, `zte_g7611v2`, and `ruijie_t60g` intentionally set `IMAGES :=` until persistent flash/rollback and `zwrt-ppu-selftest` hardware verification are reported. Emitting **only `*-initramfs.itb`** on these profiles is expected by design.
+3. **`IMAGES :=` RAM-Boot-Only Profiles**:
+   - `cmcc_fxm6000`, `star_sg651h`, `star_sg659hz`, `zte_g100s-17n3`, `zte_g7611v2`, and `ruijie_t60g` intentionally set `IMAGES :=` until persistent flash/rollback and `zwrt-ppu-selftest` hardware verification are reported. Emitting **only `*-initramfs.itb`** on these profiles is expected by design.
+   - The [DCMG150](../flashing/ttl-flash-dcmg150.md) profile builds both `*-initramfs.itb` and `*-squashfs-sysupgrade.bin` for the 185 MiB UBI layout. Do not upgrade from the old layout starting at `0x04c00000`.

@@ -44,6 +44,7 @@ cd ZWRT
 | :--- | :--- | :--- | :--- |
 | **`ZTE SoCs`** | **`ZX279133 based boards`** | `CONFIG_TARGET_zte_zx279133_DEVICE_<slug>=y` | **`ZX279133`（双核 A53）** 与 **`ZX279132`（四核 A53）** 全部 **29 款** NPU 硬件加速路由与光猫 |
 | **`ZTE ZX279131`** | **`Generic ZX279131 boards`** | `CONFIG_TARGET_zx279131_generic_DEVICE_<slug>=y` | **`ZX279131`** 独立 PP/SW + TC flower 硬件流卸载光猫（如 `ruijie_t60g`） |
+| **`ZTE ZX279128`** | **`Generic ZX279128 boards`** | `CONFIG_TARGET_zx279128_generic_DEVICE_<slug>=y` | **`ZX279128S`**（ARMv7 双核 A9）独立 PPE + TC flower 硬件流卸载路由器（如 `zte_zxhn-z500`） |
 
 ### 2. 方式 A：交互式 `make menuconfig`（推荐）
 
@@ -108,5 +109,6 @@ make -j$(nproc)
      CONFIG_PACKAGE_wpad-openssl=y
      CONFIG_PACKAGE_zte-wlan-caldata=y
      ```
-3. **7 款 `IMAGES :=` 仅内存版机型说明**：
-   - `cmcc_fxm6000`、`cmdc_dcmg150`、`star_sg651h`、`star_sg659hz`、`zte_g100s-17n3`、`zte_g7611v2` 及 `ruijie_t60g` 因尚待完成实机持久化升级、回退及 `zwrt-ppu-selftest` 闭环验收，`.mk` 中显式设置了 `IMAGES :=`，默认编译**仅输出 `*-initramfs.itb` 内存引导包**（不生成 `squashfs-sysupgrade.bin` 属正常设计）。
+3. **`IMAGES :=` 仅内存版机型说明**：
+   - `cmcc_fxm6000`、`star_sg651h`、`star_sg659hz`、`zte_g100s-17n3`、`zte_g7611v2` 及 `ruijie_t60g` 因尚待完成实机持久化升级、回退及 `zwrt-ppu-selftest` 闭环验收，`.mk` 中显式设置了 `IMAGES :=`，默认编译**仅输出 `*-initramfs.itb` 内存引导包**（不生成 `squashfs-sysupgrade.bin` 属正常设计）。
+   - [DCMG150](../flashing/ttl-flash-dcmg150.md) 的 185 MiB UBI 方案同时生成 `*-initramfs.itb` 和 `*-squashfs-sysupgrade.bin`。禁止从第二段起于 `0x04c00000` 的旧布局直接升级。
