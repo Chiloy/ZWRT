@@ -300,7 +300,7 @@ function ensureCss() {
 	var link = document.createElement('link');
 	link.id = CSS_ID;
 	link.rel = 'stylesheet';
-	link.href = L.resource('zmesh/zmesh.css') + '?v=1.0.0-r3';
+	link.href = L.resource('zmesh/zmesh.css') + '?v=1.0.0-r5';
 	document.head.appendChild(link);
 }
 
@@ -797,7 +797,7 @@ function renderMeshTopologySvg(nodes, onSelectNode) {
 			var wifiCnt = cliList.filter(function(c) { return c.conn_type !== 'wired' && c.conn_type !== 'lan'; }).length;
 			var lanCnt = cliList.filter(function(c) { return c.conn_type === 'lan'; }).length;
 			var wiredCnt = cliList.length - wifiCnt - lanCnt;
-			var titleTag = isRoot ? (n.role === 'master' ? _('[AC Controller]') : _('[Controller]')) : (isOnline ? '' : _('[Offline]'));
+			var titleTag = isRoot ? (n.role === 'master' ? _('[AC Controller]') : (n.role === 'agent' ? '[' + _('Agent') + ']' : _('[Controller]'))) : (isOnline ? '' : _('[Offline]'));
 			var titlePrefix = titleTag ? (titleTag + ' ') : '';
 			var titleStr = truncPx(titlePrefix + (n.alias || n.hostname || n.node_id), 182, 13);
 			var oemRealName = (n.proto && isOemStockProto(n.proto)) ?
@@ -1123,7 +1123,7 @@ function openClientActionModal(client, currentNode, allNodes, onDone, onCancel) 
 				return;
 			}
 			ui.hideModal();
-			ui.addTimeLimitedNotification(null, E('p', {}, okMsg), 3000, 'notice');
+			ui.addTimeLimitedNotification(null, E('p', {}, [ okMsg ]), 3000, 'notice');
 			if (typeof onDone === 'function')
 				onDone();
 		}).catch(function(err) {
@@ -1223,7 +1223,8 @@ function openClientActionModal(client, currentNode, allNodes, onDone, onCancel) 
 			})
 		}, _('Save Remark'));
 
-		ui.showModal((_('Client Connection & Roaming Control —') + ' ') + (c.alias || c.hostname || c.mac || ''), [
+		/* ui.showModal() renders a string title as HTML; an array becomes text. */
+		ui.showModal([ (_('Client Connection & Roaming Control —') + ' ') + (c.alias || c.hostname || c.mac || '') ], [
 			E('div', { 'class': 'zmesh-modal' }, [
 				errEl,
 				E('div', { 'class': 'zmesh-sub', 'style': 'margin-bottom:10px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;' }, [
@@ -1297,7 +1298,7 @@ function confirmModal(title, message, confirmLabel, onConfirm, onCancel) {
 		}
 	}, confirmLabel || _('Confirm'));
 
-	ui.showModal(title || _('Confirm Action'), [
+	ui.showModal([ title || _('Confirm Action') ], [
 		E('div', { 'class': 'zmesh-modal' }, [
 			errEl,
 			E('p', { 'style': 'margin:0 0 14px;white-space:pre-line;line-height:1.55;' }, [ String(message || '') ]),
@@ -1423,7 +1424,7 @@ function openAgentlessAdoptModal(opts, onDone, onCancel) {
 			})
 		}, _('Adopt Node'));
 
-		ui.showModal(o0.title || _('Adopt Zero-Injection Node'), [
+		ui.showModal([ o0.title || _('Adopt Zero-Injection Node') ], [
 			E('div', { 'class': 'zmesh-modal' }, [
 				errEl,
 				E('div', { 'class': 'zmesh-sub', 'style': 'margin-bottom:10px;' },
