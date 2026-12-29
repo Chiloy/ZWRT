@@ -111,8 +111,17 @@ int lumen_dns_cloudflare(bool is_del, const char *id, const char *ukey, const ch
 	lumen_http_perform(&lreq, &lresp);
 
 	char rec_id[96] = {0};
-	struct json_object *rlist = NULL;
-	if (lresp.json && json_object_object_get_ex(lresp.json, "result", &rlist) &&
+	struct json_object *rlist = NULL, *lsucc = NULL;
+	bool lok = lresp.ok && lresp.json &&
+	           json_object_object_get_ex(lresp.json, "success", &lsucc) &&
+	           json_object_get_boolean(lsucc);
+	if (!lok) {
+		snprintf(err, err_sz, "Cloudflare list HTTP %ld: %.160s",
+		         lresp.status, lresp.body ? lresp.body : lresp.err);
+		lumen_http_resp_free(&lresp);
+		return -1;
+	}
+	if (json_object_object_get_ex(lresp.json, "result", &rlist) &&
 	    json_object_is_type(rlist, json_type_array)) {
 		size_t n = json_object_array_length(rlist);
 		for (size_t i = 0; i < n; i++) {
@@ -159,8 +168,11 @@ int lumen_dns_cloudflare(bool is_del, const char *id, const char *ukey, const ch
 	lumen_http_perform(&mreq, &mresp);
 	struct json_object *succ = NULL;
 	bool ok = mresp.ok && mresp.json && json_object_object_get_ex(mresp.json, "success", &succ) && json_object_get_boolean(succ);
-	if (!ok)
+	if (ok) {
+		if (err && err_sz) err[0] = '\0';
+	} else {
 		snprintf(err, err_sz, "Cloudflare %s HTTP %ld: %.160s", method, mresp.status, mresp.body ? mresp.body : mresp.err);
+	}
 	lumen_http_resp_free(&mresp);
 	json_object_put(bobj);
 	return ok ? 0 : -1;
@@ -216,7 +228,14 @@ int lumen_dns_alidns(bool is_del, const char *id, const char *ukey,
 
 	char rec_id[96] = {0}, cur_val[256] = {0};
 	struct json_object *dobj = NULL, *rarr = NULL;
-	if (lresp.json && json_object_object_get_ex(lresp.json, "DomainRecords", &dobj) &&
+	bool lok = lresp.ok && lresp.json && jstr(lresp.json, "Code") == NULL;
+	if (!lok) {
+		snprintf(err, err_sz, "AliDNS list HTTP %ld: %.160s",
+		         lresp.status, lresp.body ? lresp.body : lresp.err);
+		lumen_http_resp_free(&lresp);
+		return -1;
+	}
+	if (json_object_object_get_ex(lresp.json, "DomainRecords", &dobj) &&
 	    json_object_object_get_ex(dobj, "Record", &rarr) && json_object_is_type(rarr, json_type_array)) {
 		size_t cnt = json_object_array_length(rarr);
 		for (size_t i = 0; i < cnt; i++) {
@@ -240,8 +259,10 @@ int lumen_dns_alidns(bool is_del, const char *id, const char *ukey,
 	}
 	lumen_http_resp_free(&lresp);
 	if (is_del) return 0;
-	if (rec_id[0] && strcmp(rtype, "TXT") != 0 && strcmp(cur_val, val) == 0)
+	if (rec_id[0] && strcmp(rtype, "TXT") != 0 && strcmp(cur_val, val) == 0) {
+		if (err && err_sz) err[0] = '\0';
 		return 0;
+	}
 
 	char ttls[16];
 	snprintf(ttls, sizeof(ttls), "%d", ttl >= 600 ? ttl : 600);
@@ -260,8 +281,11 @@ int lumen_dns_alidns(bool is_del, const char *id, const char *ukey,
 		alidns_rpc(id, ukey, aq, 6, &mresp);
 	}
 	bool ok = mresp.ok && (!mresp.json || jstr(mresp.json, "Code") == NULL);
-	if (!ok)
+	if (ok) {
+		if (err && err_sz) err[0] = '\0';
+	} else {
 		snprintf(err, err_sz, "AliDNS HTTP %ld: %.160s", mresp.status, mresp.body ? mresp.body : mresp.err);
+	}
 	lumen_http_resp_free(&mresp);
 	return ok ? 0 : -1;
 }
@@ -312,22 +336,43 @@ static int tc3_call(const char *dom_prefix, const char *service, const char *ver
 	return lumen_http_perform(&req, resp);
 }
 
-static bool tc3_resp_ok(struct json_object *j, struct json_object **resp_out, char *err, size_t err_sz)
+static bool tc3_resp_ok(int rc, const lumen_http_resp_t *resp, struct json_object **resp_out, char *err, size_t err_sz)
 {
 	struct json_object *r = NULL, *e = NULL;
-	if (!j || !json_object_object_get_ex(j, "Response", &r) || !r) {
-		snprintf(err, err_sz, "invalid TC3 JSON response");
+	if (rc != 0 || !resp || !resp->ok) {
+		if (err && err_sz) {
+			if (resp && resp->err[0])
+				snprintf(err, err_sz, "TencentCloud HTTP error: %.160s", resp->err);
+			else if (resp && resp->status > 0)
+				snprintf(err, err_sz, "TencentCloud HTTP %ld: %.160s",
+				         resp->status, resp->body ? resp->body : "request failed");
+			else
+				snprintf(err, err_sz, "TencentCloud HTTP request failed");
+		}
+		return false;
+	}
+	if (!resp->json || !json_object_object_get_ex(resp->json, "Response", &r) || !r) {
+		if (err && err_sz) {
+			if (resp->status > 0 && resp->body && resp->body[0])
+				snprintf(err, err_sz, "invalid TC3 JSON response (HTTP %ld: %.120s)",
+				         resp->status, resp->body);
+			else
+				snprintf(err, err_sz, "invalid TC3 JSON response");
+		}
 		return false;
 	}
 	if (json_object_object_get_ex(r, "Error", &e) && e) {
 		const char *code = jstr(e, "Code");
 		if (code && strcmp(code, "ResourceNotFound.NoDataOfRecord") == 0) {
+			if (err && err_sz) err[0] = '\0';
 			if (resp_out) *resp_out = r;
 			return true;
 		}
-		snprintf(err, err_sz, "TencentCloud %s: %s", code ? code : "ERR", jstr(e, "Message") ? jstr(e, "Message") : "");
+		if (err && err_sz)
+			snprintf(err, err_sz, "TencentCloud %s: %s", code ? code : "ERR", jstr(e, "Message") ? jstr(e, "Message") : "");
 		return false;
 	}
+	if (err && err_sz) err[0] = '\0';
 	if (resp_out) *resp_out = r;
 	return true;
 }
@@ -342,13 +387,17 @@ int lumen_dns_tencentcloud(bool is_del, const char *id, const char *ukey,
 	json_object_object_add(lq, "Subdomain", json_object_new_string(rr));
 	json_object_object_add(lq, "RecordType", json_object_new_string(rtype));
 	lumen_http_resp_t lresp;
-	tc3_call(tc_dom, "dnspod", "2021-03-23", "DescribeRecordList",
-	         id, ukey, json_object_to_json_string_ext(lq, JSON_C_TO_STRING_PLAIN), &lresp);
+	int lrc = tc3_call(tc_dom, "dnspod", "2021-03-23", "DescribeRecordList",
+	                   id, ukey, json_object_to_json_string_ext(lq, JSON_C_TO_STRING_PLAIN), &lresp);
 	json_object_put(lq);
 
 	uint64_t rec_id = 0;
 	struct json_object *robj = NULL, *rarr = NULL;
-	if (tc3_resp_ok(lresp.json, &robj, err, err_sz) && robj &&
+	if (!tc3_resp_ok(lrc, &lresp, &robj, err, err_sz)) {
+		lumen_http_resp_free(&lresp);
+		return -1;
+	}
+	if (robj &&
 	    json_object_object_get_ex(robj, "RecordList", &rarr) && json_object_is_type(rarr, json_type_array)) {
 		for (size_t i = 0; i < json_object_array_length(rarr); i++) {
 			struct json_object *it = json_object_array_get_idx(rarr, i), *idv = NULL;
@@ -367,7 +416,10 @@ int lumen_dns_tencentcloud(bool is_del, const char *id, const char *ukey,
 		}
 	}
 	lumen_http_resp_free(&lresp);
-	if (is_del) return 0;
+	if (is_del) {
+		if (err && err_sz) err[0] = '\0';
+		return 0;
+	}
 
 	struct json_object *mq = json_object_new_object();
 	json_object_object_add(mq, "Domain", json_object_new_string(root));
@@ -382,10 +434,10 @@ int lumen_dns_tencentcloud(bool is_del, const char *id, const char *ukey,
 		json_object_object_add(mq, "RecordId", json_object_new_uint64(rec_id));
 	}
 	lumen_http_resp_t mresp;
-	tc3_call(tc_dom, "dnspod", "2021-03-23", act,
-	         id, ukey, json_object_to_json_string_ext(mq, JSON_C_TO_STRING_PLAIN), &mresp);
+	int mrc = tc3_call(tc_dom, "dnspod", "2021-03-23", act,
+	                   id, ukey, json_object_to_json_string_ext(mq, JSON_C_TO_STRING_PLAIN), &mresp);
 	json_object_put(mq);
-	bool ok = tc3_resp_ok(mresp.json, NULL, err, err_sz);
+	bool ok = tc3_resp_ok(mrc, &mresp, NULL, err, err_sz);
 	lumen_http_resp_free(&mresp);
 	return ok ? 0 : -1;
 }
@@ -402,9 +454,13 @@ int lumen_dns_edgeone(bool is_del, const char *id, const char *ukey, const char 
 		char zpay[256];
 		snprintf(zpay, sizeof(zpay), "{\"Filters\":[{\"Name\":\"zone-name\",\"Values\":[\"%s\"]}]}", root);
 		lumen_http_resp_t zresp;
-		tc3_call(dom, "teo", "2022-09-01", "DescribeZones", id, ukey, zpay, &zresp);
+		int zrc = tc3_call(dom, "teo", "2022-09-01", "DescribeZones", id, ukey, zpay, &zresp);
 		struct json_object *robj = NULL, *zarr = NULL;
-		if (tc3_resp_ok(zresp.json, &robj, err, err_sz) && robj &&
+		if (!tc3_resp_ok(zrc, &zresp, &robj, err, err_sz)) {
+			lumen_http_resp_free(&zresp);
+			return -1;
+		}
+		if (robj &&
 		    json_object_object_get_ex(robj, "Zones", &zarr) && json_object_array_length(zarr) > 0) {
 			const char *zid = jstr(json_object_array_get_idx(zarr, 0), "ZoneId");
 			if (zid) snprintf(zone_id, sizeof(zone_id), "%s", zid);
@@ -419,10 +475,14 @@ int lumen_dns_edgeone(bool is_del, const char *id, const char *ukey, const char 
 	char lpay[384];
 	snprintf(lpay, sizeof(lpay), "{\"ZoneId\":\"%s\",\"Filters\":[{\"Name\":\"name\",\"Values\":[\"%s\"]}]}", zone_id, fqdn);
 	lumen_http_resp_t lresp;
-	tc3_call(dom, "teo", "2022-09-01", "DescribeDnsRecords", id, ukey, lpay, &lresp);
+	int lrc = tc3_call(dom, "teo", "2022-09-01", "DescribeDnsRecords", id, ukey, lpay, &lresp);
 	char rec_id[96] = {0};
 	struct json_object *robj = NULL, *rarr = NULL;
-	if (tc3_resp_ok(lresp.json, &robj, err, err_sz) && robj &&
+	if (!tc3_resp_ok(lrc, &lresp, &robj, err, err_sz)) {
+		lumen_http_resp_free(&lresp);
+		return -1;
+	}
+	if (robj &&
 	    json_object_object_get_ex(robj, "DnsRecords", &rarr)) {
 		for (size_t i = 0; i < json_object_array_length(rarr); i++) {
 			struct json_object *it = json_object_array_get_idx(rarr, i);
@@ -441,7 +501,10 @@ int lumen_dns_edgeone(bool is_del, const char *id, const char *ukey, const char 
 		}
 	}
 	lumen_http_resp_free(&lresp);
-	if (is_del) return 0;
+	if (is_del) {
+		if (err && err_sz) err[0] = '\0';
+		return 0;
+	}
 
 	struct json_object *mq = json_object_new_object();
 	json_object_object_add(mq, "ZoneId", json_object_new_string(zone_id));
@@ -465,10 +528,10 @@ int lumen_dns_edgeone(bool is_del, const char *id, const char *ukey, const char 
 		json_object_object_add(mq, "TTL", json_object_new_int(ttl >= 60 ? ttl : 300));
 	}
 	lumen_http_resp_t mresp;
-	tc3_call(dom, "teo", "2022-09-01", act, id, ukey,
-	         json_object_to_json_string_ext(mq, JSON_C_TO_STRING_PLAIN), &mresp);
+	int mrc = tc3_call(dom, "teo", "2022-09-01", act, id, ukey,
+	                   json_object_to_json_string_ext(mq, JSON_C_TO_STRING_PLAIN), &mresp);
 	json_object_put(mq);
-	bool ok = tc3_resp_ok(mresp.json, NULL, err, err_sz);
+	bool ok = tc3_resp_ok(mrc, &mresp, NULL, err, err_sz);
 	lumen_http_resp_free(&mresp);
 	return ok ? 0 : -1;
 }
