@@ -18,10 +18,23 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     steps:
-      - name: Checkout ZWRT nnp
+      - name: Checkout fork nnp
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      - name: Fetch upstream ZWRT nnp
+        id: upstream
+        run: |
+          config_commit="$(git rev-parse HEAD)"
+          git remote add zwrt-upstream https://github.com/fxfall/ZWRT.git
+          git fetch --no-tags zwrt-upstream refs/heads/nnp:refs/remotes/zwrt-upstream/nnp
+          git switch --detach zwrt-upstream/nnp
+          git restore --source="$config_commit" --worktree -- .github/configs/f7005tv3.config
+          source_commit="$(git rev-parse HEAD)"
+          echo "Building fxfall/ZWRT nnp at $source_commit with fork configuration $config_commit"
+          echo "source_commit=$source_commit" >> "$GITHUB_OUTPUT"
+          echo "config_commit=$config_commit" >> "$GITHUB_OUTPUT"
 
       - name: Install build dependencies
         run: |
@@ -284,6 +297,15 @@ jobs:
               f"const DEFAULT_REPO = '{new_repo}';", source_text, count=1)
           assert config_count == 1 and source_count == 1
           config.write_text(config_text)
+          release_scan = "if (rel.draft || rel.prerelease)"
+          if source_text.count(release_scan) != 1:
+              raise SystemExit("Expected one fwupdate release scan")
+          source_text = source_text.replace(
+              release_scan,
+              "if (rel.draft || rel.prerelease || "
+              "(cfg.repo == 'Chiloy/ZWRT' && !match(rel.tag_name || '', /^f7005tv3-nnp-/)))",
+              1,
+          )
           source.write_text(source_text)
           PY
           mkdir -p files/etc/uci-defaults
@@ -332,10 +354,11 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Publish nnp prerelease
+      - name: Publish NNP release for fwupdate
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE_COMMIT: ${{ github.sha }}
+          SOURCE_COMMIT: ${{ steps.upstream.outputs.source_commit }}
+          CONFIG_COMMIT: ${{ steps.upstream.outputs.config_commit }}
         run: |
           revision="$(./scripts/getver.sh)"
           case "$revision" in
@@ -356,10 +379,10 @@ jobs:
             if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
                gh release create "$tag" \
                  --repo "$GITHUB_REPOSITORY" \
-                 --target "$SOURCE_COMMIT" \
+                 --target "$CONFIG_COMMIT" \
                  --title "ZTE ZXHN F7005TV3 nnp ${revision}" \
-                 --notes "Chiloy/ZWRT nnp: ${SOURCE_COMMIT}. Firmware revision: ${revision}." \
-                 --prerelease --latest=false; then
+                 --notes "Upstream fxfall/ZWRT nnp: ${SOURCE_COMMIT}. Fork configuration: ${CONFIG_COMMIT}. Firmware revision: ${revision}." \
+                 --latest; then
               break
             fi
             if [ "$attempt" -eq "$max_attempts" ]; then
