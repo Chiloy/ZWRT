@@ -59,7 +59,7 @@ is_port_led_entry() {
 	local dev="$3"
 
 	case "$sysfs" in
-	*:lan[1-4]|*:wan) return 0 ;;
+	*:lan[1-4]|*:wan|*:sfp) return 0 ;;
 	esac
 
 	if [ "$trigger" = "netdev" ]; then
@@ -186,6 +186,18 @@ for idx in 1 2 3 4; do
 		add_netdev_led "$port" "LAN$idx" "$led_sysfs" "$port" "$led_mode"
 		break
 	done
+done
+
+for cand in /sys/class/leds/*:sfp; do
+	[ -e "$cand" ] || continue
+	led_sysfs="${cand##*/}"
+	sfp_dev="eth0"
+	if [ -r /proc/device-tree/soc/nppt@19000000/label ]; then
+		sfp_lbl="$(tr -d '\0\r\n' < /proc/device-tree/soc/nppt@19000000/label 2>/dev/null)"
+		[ -n "$sfp_lbl" ] && sfp_dev="$sfp_lbl"
+	fi
+	add_netdev_led "sfp" "SFP" "$led_sysfs" "$sfp_dev" "link tx rx"
+	break
 done
 
 [ "$CHANGED" = "1" ] && uci -q commit system
