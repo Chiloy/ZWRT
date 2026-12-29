@@ -252,6 +252,9 @@ jobs:
           # Match Prism's slim UI installer.
           find "$ui" -type f \( -iname '*.woff2' -o -iname '*.woff' -o -iname '*.ttf' -o -iname '*.otf' \) -delete
           test -s "$ui/index.html"
+          # The core serves the UI and the Clash API on the same origin.
+          sed -i "s/defaultBackendURL: ''/defaultBackendURL: window.location.origin/" "$ui/config.js"
+          grep -Fq 'defaultBackendURL: window.location.origin' "$ui/config.js"
           curl -fsSL --retry 3 --max-time 60 \
             "https://raw.githubusercontent.com/MetaCubeX/metacubexd/${version}/LICENSE" \
             -o "$ui/LICENSE"
