@@ -40,7 +40,9 @@ apply_one() {
 
 	case "$mode" in
 		auto)
-			if printf '%s\n' "$et_out" | grep -q '10000base'; then
+			if [ -e "/sys/class/net/$ifname/phydev" ]; then
+				ethtool -s "$ifname" autoneg on
+			elif printf '%s\n' "$et_out" | grep -q '10000base'; then
 				ethtool -s "$ifname" speed 10000 duplex full autoneg off
 			elif printf '%s\n' "$et_out" | grep -q '2500base'; then
 				ethtool -s "$ifname" speed 2500 duplex full autoneg off
