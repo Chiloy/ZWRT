@@ -31,25 +31,39 @@ define Package/nnp-ctl/conffiles
 /etc/config/nnp-xlate
 endef
 
-NNP_C11_DIR:=$(TOPDIR)/../../npu-sdk/nnp/c11/nnp
-NNP_DBG_DIR:=$(TOPDIR)/../../npu-sdk/debug/nnp
-PKG_FILE_DEPENDS:=$(NNP_C11_DIR) $(NNP_DBG_DIR)
+NNP_CORE_DIR:=$(TOPDIR)/package/kernel/nnp/src
+NNP_CORE_HEADERS:= \
+	nnp_base_hw_abi.h \
+	nnp_gen_hw_abi.h \
+	nnp_xlate_hw_abi.h \
+	nnp_drv_core.h \
+	nnp_manifest.h \
+	nnp_probe.h \
+	nnp_probe_fixture.h \
+	nnp_xlate.h \
+	nnp_zcam5120.h
+NNP_CORE_SRCS:= \
+	nnp_drv_core.c \
+	nnp_manifest.c \
+	nnp_probe.c \
+	nnp_probe_fixture.c \
+	nnp_xlate.c \
+	nnp_zcam5120.c
+PKG_FILE_DEPENDS:=$(CURDIR)/src $(CURDIR)/files $(addprefix $(NNP_CORE_DIR)/,$(NNP_CORE_HEADERS) $(NNP_CORE_SRCS))
 
 define Build/Prepare
 	mkdir -p $(PKG_BUILD_DIR)/nnp $(PKG_BUILD_DIR)/dbg
-	$(CP) $(NNP_C11_DIR)/generated/*.h $(PKG_BUILD_DIR)/nnp/
-	$(CP) $(NNP_C11_DIR)/include/*.h $(PKG_BUILD_DIR)/nnp/
-	$(CP) $(NNP_C11_DIR)/src/*.c $(PKG_BUILD_DIR)/nnp/
-	$(CP) $(NNP_C11_DIR)/cli/nnp_ctl_main.c $(PKG_BUILD_DIR)/nnp/
-	$(CP) $(NNP_C11_DIR)/cli/nnp_probe_runner.c $(PKG_BUILD_DIR)/nnp/
-	$(CP) $(NNP_C11_DIR)/cli/nnp_xlated_main.c $(PKG_BUILD_DIR)/nnp/
-	$(CP) $(NNP_DBG_DIR)/deploy_nnp_safe.sh $(PKG_BUILD_DIR)/dbg/
-	$(CP) $(NNP_DBG_DIR)/run_silicon_probes.sh $(PKG_BUILD_DIR)/dbg/
-	$(CP) $(NNP_DBG_DIR)/verify_pon_pppoe_features.sh $(PKG_BUILD_DIR)/dbg/
-	$(CP) $(NNP_DBG_DIR)/nnp-debug-diag.sh $(PKG_BUILD_DIR)/dbg/
-	$(CP) $(NNP_DBG_DIR)/nnp-ab-compare.sh $(PKG_BUILD_DIR)/dbg/
-	$(CP) $(NNP_DBG_DIR)/nnp-xlate-ab-diag.sh $(PKG_BUILD_DIR)/dbg/
-	$(CP) $(NNP_DBG_DIR)/scapy_nat46_nat64_vectors.py $(PKG_BUILD_DIR)/dbg/
+	$(CP) $(addprefix $(NNP_CORE_DIR)/,$(NNP_CORE_HEADERS) $(NNP_CORE_SRCS)) $(PKG_BUILD_DIR)/nnp/
+	$(CP) ./src/nnp_ctl_main.c $(PKG_BUILD_DIR)/nnp/
+	$(CP) ./src/nnp_probe_runner.c $(PKG_BUILD_DIR)/nnp/
+	$(CP) ./src/nnp_xlated_main.c $(PKG_BUILD_DIR)/nnp/
+	$(CP) ./files/dbg/deploy_nnp_safe.sh $(PKG_BUILD_DIR)/dbg/
+	$(CP) ./files/dbg/run_silicon_probes.sh $(PKG_BUILD_DIR)/dbg/
+	$(CP) ./files/dbg/verify_pon_pppoe_features.sh $(PKG_BUILD_DIR)/dbg/
+	$(CP) ./files/dbg/nnp-debug-diag.sh $(PKG_BUILD_DIR)/dbg/
+	$(CP) ./files/dbg/nnp-ab-compare.sh $(PKG_BUILD_DIR)/dbg/
+	$(CP) ./files/dbg/nnp-xlate-ab-diag.sh $(PKG_BUILD_DIR)/dbg/
+	$(CP) ./files/dbg/scapy_nat46_nat64_vectors.py $(PKG_BUILD_DIR)/dbg/
 endef
 
 define Build/Compile
