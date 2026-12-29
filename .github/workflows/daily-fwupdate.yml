@@ -36,6 +36,18 @@ jobs:
           echo "source_commit=$source_commit" >> "$GITHUB_OUTPUT"
           echo "config_commit=$config_commit" >> "$GITHUB_OUTPUT"
 
+      - name: Check upstream NNP build sources
+        run: |
+          for file in \
+            package/kernel/nnp/src/nnp_kmod.c \
+            package/kernel/nnp/src/nnp_gen_hw_abi.h \
+            package/utils/nnp-ctl/src/nnp_ctl_main.c; do
+            if [ ! -s "$file" ]; then
+              echo "::error file=$file::Upstream NNP checkout is missing required build source"
+              exit 1
+            fi
+          done
+
       - name: Install build dependencies
         run: |
           sudo apt-get update
