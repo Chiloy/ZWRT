@@ -137,6 +137,17 @@ jobs:
           grep -qx 'CONFIG_PACKAGE_luci-i18n-wol-zh-cn=y' .config
           grep -qx 'CONFIG_PACKAGE_etherwake=y' .config
           grep -qx 'CONFIG_PACKAGE_luci-theme-carbon=y' .config
+          if grep -Eq '^CONFIG_PACKAGE_luci-theme-design=([ym])$' .config; then
+            echo "::error::The Design theme is still selected"
+            exit 1
+          fi
+          for package in luci-app-zmesh luci-i18n-zmesh-zh-cn zmeshd zmeshd-ir zmesh-ctl; do
+            grep -qx "CONFIG_PACKAGE_${package}=y" .config || {
+              echo "::error::ZMesh package ${package} is missing from .config"
+              exit 1
+            }
+          done
+          grep -qx 'CONFIG_ZMESH_BUILD_FULL=y' .config
           ! grep -qx 'CONFIG_PACKAGE_rtp2httpd=y' .config
           ! grep -qx 'CONFIG_PACKAGE_luci-app-rtp2httpd=y' .config
 
@@ -231,6 +242,7 @@ jobs:
           mkdir -p files/etc/uci-defaults
           cat > files/etc/uci-defaults/zz-carbon-default <<'EOF'
           #!/bin/sh
+          uci -q delete luci.themes.Design
           uci -q set luci.themes.Carbon=/luci-static/carbon
           uci -q set luci.main.mediaurlbase=/luci-static/carbon
           uci -q commit luci
@@ -295,12 +307,20 @@ jobs:
           find bin/targets/zte/zx279133 -maxdepth 1 -type f -name '*f7005tv3*sysupgrade*' \
             -exec cp -v {} artifacts/ \;
           find bin/packages -type f \( -name 'luci-app-fwupdate*.apk' \
-            -o -name 'luci-app-prism*.apk' -o -name 'luci-theme-carbon*.apk' \) \
+            -o -name 'luci-app-prism*.apk' -o -name 'luci-theme-carbon*.apk' \
+            -o -name 'luci-app-zmesh-*.apk' -o -name 'luci-i18n-zmesh-zh-cn-*.apk' \
+            -o -name 'zmeshd-[0-9]*.apk' -o -name 'zmeshd-ir-*.apk' -o -name 'zmesh-ctl-*.apk' \) \
             -exec cp -v {} artifacts/ \;
           test -n "$(find artifacts -maxdepth 1 -name '*f7005tv3*sysupgrade*' -print -quit)"
           test -n "$(find artifacts -maxdepth 1 -name 'luci-app-fwupdate*' -print -quit)"
           test -n "$(find artifacts -maxdepth 1 -name 'luci-app-prism*' -print -quit)"
           test -n "$(find artifacts -maxdepth 1 -name 'luci-theme-carbon*' -print -quit)"
+          for pattern in 'luci-app-zmesh-*' 'luci-i18n-zmesh-zh-cn-*' 'zmeshd-[0-9]*' 'zmeshd-ir-*' 'zmesh-ctl-*'; do
+            test -n "$(find artifacts -maxdepth 1 -name "${pattern}.apk" -print -quit)" || {
+              echo "::error::Missing ${pattern}.apk artifact"
+              exit 1
+            }
+          done
 
       - name: Upload firmware and packages
         uses: actions/upload-artifact@v4
