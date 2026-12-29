@@ -4,12 +4,18 @@ on:
   push:
     branches:
       - next
+      - nnp
       - master
     paths:
       - 'target/linux/zte/**'
       - 'target/linux/generic/**'
       - 'package/zte/**'
       - 'package/fxfall/**'
+      - 'package/kernel/nnp/**'
+      - 'package/kernel/zte-nnp-wed/**'
+      - 'package/kernel/zte-npu-*/**'
+      - 'package/utils/nnp-ctl/**'
+      - 'package/firmware/zte/**'
       - 'package/kernel/linux/modules/zte.mk'
       - 'include/**'
       - 'rules.mk'
@@ -18,6 +24,7 @@ on:
   pull_request:
     branches:
       - next
+      - nnp
       - master
   workflow_dispatch:
 
@@ -69,8 +76,11 @@ jobs:
               r"\b(?:ZTE_RELEASE_HARDEN|ZTE_OBF_ENABLE|ZTE_STRIP_KMOD|ZTE_COLD_OBF|"
               r"harden-manifest\.json|nf_flow_sqm_set_proc_hidden|\.zdiag)\b"
           )
+          RETIRED_PKG_RE = re.compile(
+              r"\bkmod-zte-(?:npu|fnoffload|npu-pon|direct-ge|rtl8372n)\b"
+          )
           FORBIDDEN_DEFCONFIG_RE = re.compile(
-              r"^#\s*CONFIG_PACKAGE_(?:kmod-zte-|zte-|luci-app-zte-)\S+\s+is not set"
+              r"^#\s*CONFIG_PACKAGE_(?:kmod-nnp|nnp-firmware|kmod-zte-|zte-|luci-app-zte-)\S+\s+is not set"
           )
 
           fails: list[str] = []
@@ -90,8 +100,10 @@ jobs:
                   "target/linux/zte/patches-7.3/",
                   "target/linux/zte/base-files/",
                   "target/linux/zte/zx279133/",
+                  "target/linux/zte/zx279132/",
                   "target/linux/zte/mkfw/",
                   "target/linux/generic/",
+                  "package/kernel/nnp/",
                   "include/",
                   "rules.mk",
                   "Makefile",
@@ -185,7 +197,14 @@ jobs:
               if ln.startswith("FEATURES:=") and "ubifs" in ln.split():
                   fails.append("target/linux/zte/Makefile FEATURES must not include `ubifs` (keep `nand` only)")
 
-          for pkg_dir in (ROOT / "package/zte", ROOT / "package/fxfall", ROOT / "target/linux/zte"):
+          for pkg_dir in (
+              ROOT / "package/zte",
+              ROOT / "package/fxfall",
+              ROOT / "package/kernel/nnp",
+              ROOT / "package/kernel/zte-nnp-wed",
+              ROOT / "package/firmware/zte",
+              ROOT / "target/linux/zte",
+          ):
               if not pkg_dir.is_dir():
                   continue
               for f in pkg_dir.rglob("*"):
@@ -199,7 +218,24 @@ jobs:
                           m_ret = RETIRED_RE.search(raw_ln)
                           if m_ret:
                               fails.append(f"Retired symbol `{m_ret.group(0)}` in {f.relative_to(ROOT)}:{idx}")
-          oks.append("Open-source cleanliness & target FEATURES checks passed")
+                          if (f.name == "Makefile" or f.name == "Config.in" or f.suffix == ".mk") and not raw_ln.lstrip().startswith("#"):
+                              m_pkg = RETIRED_PKG_RE.search(raw_ln)
+                              if m_pkg:
+                                  fails.append(f"Retired legacy package `{m_pkg.group(0)}` in {f.relative_to(ROOT)}:{idx}")
+
+          # 3b. Ensure NNP packages are 100% self-contained (zero external npu-sdk / TOPDIR/.. refs)
+          for mk_rel in (
+              "package/kernel/nnp/Makefile",
+              "package/utils/nnp-ctl/Makefile",
+              "package/firmware/zte/Makefile",
+              "package/kernel/zte-nnp-wed/tests/host_sim/Makefile",
+          ):
+              mk_p = ROOT / mk_rel
+              if mk_p.is_file():
+                  mk_txt = mk_p.read_text(encoding="utf-8", errors="ignore")
+                  if "TOPDIR)/.." in mk_txt or "npu-sdk" in mk_txt:
+                      fails.append(f"External out-of-tree SDK reference found in {mk_rel}")
+          oks.append("Open-source cleanliness, self-contained NNP Makefiles & target FEATURES checks passed")
 
           # 4. Device profile & DTS cross-validation
           mk_files = [p for p in sorted(IMG_DIR.rglob("*.mk")) if p.name != "Makefile"]
@@ -250,7 +286,7 @@ jobs:
                   fails.append(f"{dts_path.name} must #include zx279133/zx279132 .dtsi (or base .dts)")
               if dts_name.startswith("zx279132-") and "fit-64bit" not in full_body:
                   warns.append(f"ZX279132 profile `Device/{slug}` does not specify `fit-64bit`; verify stock U-Boot 64-bit FIT requirement")
-              if "sr1010" in slug and any(k in full_body for k in ("kmod-zte-npu-pon", "zte-pon-tools", "luci-app-zte-pon", "ZTE_ONU_COMMON_PACKAGES")):
+              if ("sr1010" in slug or "sr7420" in slug) and any(k in full_body for k in ("zte-pon-tools", "luci-app-zte-pon", "ZTE_ONU_COMMON_PACKAGES")):
                   fails.append(f"Router profile `Device/{slug}` must not include PON packages")
               sup_m = re.search(r"^\s*SUPPORTED_DEVICES\s*[:+]?=\s*(.+)$", body, re.M)
               if sup_m:
@@ -438,53 +474,62 @@ jobs:
 
           for dev in sorted(targets):
               body = expand_device(dev)
-              if "ZTE_SR1010_COMMON_PACKAGES" in body or "kmod-zte-rtl8372n" in body:
+              dts_m = re.search(r"^\s*DEVICE_DTS\s*:=\s*(\S+)", defined.get(dev, ""), re.M)
+              dts_name = dts_m.group(1).strip() if dts_m else ""
+              sub = "zx279132" if dts_name.startswith("zx279132-") else "zx279133"
+              if "ZTE_SR1010_COMMON_PACKAGES" in body or "kmod-dsa" in body:
                   role = "dsa-router"
-              elif "Device/zte-xgpon-onu" in body or "ZTE_ONU_COMMON_PACKAGES" in body or "kmod-zte-npu-pon" in body:
+              elif "Device/zte-xgpon-onu" in body or "ZTE_ONU_COMMON_PACKAGES" in body or "zte-pon-tools" in body:
                   role = "pon-onu"
               else:
                   role = "other"
-              print(f"{dev}:{role}")
+              print(f"{dev}:{sub}:{role}")
           PY
           )
 
           for entry in $DEVICE_ROLES; do
             dev="${entry%%:*}"
-            role="${entry#*:}"
-            echo "=== Testing 3-line defconfig for Device/${dev} (role=${role}) ==="
-            printf 'CONFIG_TARGET_zte=y\nCONFIG_TARGET_zte_zx279133=y\nCONFIG_TARGET_zte_zx279133_DEVICE_%s=y\n' "$dev" > .config
+            rest="${entry#*:}"
+            sub="${rest%%:*}"
+            role="${rest#*:}"
+            echo "=== Testing 3-line defconfig for Device/${dev} (subtarget=${sub}, role=${role}) ==="
+            printf 'CONFIG_TARGET_zte=y\nCONFIG_TARGET_zte_%s=y\nCONFIG_TARGET_zte_%s_DEVICE_%s=y\n' "$sub" "$sub" "$dev" > .config
             make defconfig > /dev/null
-            grep -q "^CONFIG_TARGET_zte_zx279133_DEVICE_${dev}=y" .config
-            grep -q "^CONFIG_PACKAGE_kmod-zte-npu=y" .config
-            grep -q "^CONFIG_PACKAGE_kmod-zte-fnoffload=y" .config
+            grep -q "^CONFIG_TARGET_zte_${sub}_DEVICE_${dev}=y" .config
+            grep -q "^CONFIG_PACKAGE_kmod-nnp=y" .config
+            grep -q "^CONFIG_PACKAGE_nnp-firmware=y" .config
             grep -q "^CONFIG_PACKAGE_zte-core=y" .config
+            grep -q "^CONFIG_PACKAGE_zte-client-limits=y" .config
+            grep -q "^CONFIG_PACKAGE_zte-wan-ports=y" .config
 
             case "$role" in
               dsa-router)
-                if grep -q "^CONFIG_PACKAGE_kmod-zte-npu-pon=y" .config; then
-                  echo "[FAIL] Router profile ${dev} unexpectedly enabled kmod-zte-npu-pon"
+                if grep -qE "^CONFIG_PACKAGE_(zte-pon-tools|luci-app-zte-pon)=y" .config; then
+                  echo "[FAIL] Router profile ${dev} unexpectedly enabled PON packages"
                   exit 1
                 fi
-                grep -q "^CONFIG_PACKAGE_kmod-zte-rtl8372n=y" .config
-                echo "  [OK] ${dev}: DSA router packages enabled, PON modules isolated"
+                grep -q "^CONFIG_PACKAGE_kmod-dsa=y" .config
+                grep -q "^CONFIG_PACKAGE_npu-qos=y" .config
+                grep -q "^CONFIG_PACKAGE_sqm-npu-policy=y" .config
+                echo "  [OK] ${dev} (${sub}): DSA router packages enabled, PON packages isolated"
                 ;;
               pon-onu)
-                if grep -q "^CONFIG_PACKAGE_kmod-zte-rtl8372n=y" .config; then
-                  echo "[FAIL] PON ONU profile ${dev} unexpectedly enabled kmod-zte-rtl8372n"
+                if grep -qE "^CONFIG_PACKAGE_(kmod-dsa|zte-fwslot|zte-sr1010-shared-overlay)=y" .config; then
+                  echo "[FAIL] PON ONU profile ${dev} unexpectedly enabled DSA router packages"
                   exit 1
                 fi
-                grep -q "^CONFIG_PACKAGE_kmod-zte-npu-pon=y" .config
-                grep -q "^CONFIG_PACKAGE_kmod-zte-direct-ge=y" .config
                 grep -q "^CONFIG_PACKAGE_zte-pon-tools=y" .config
+                grep -q "^CONFIG_PACKAGE_npu-qos=y" .config
+                grep -q "^CONFIG_PACKAGE_sqm-npu-policy=y" .config
                 grep -q "^CONFIG_TARGET_ROOTFS_INITRAMFS_SEPARATE=y" .config
-                echo "  [OK] ${dev}: PON ONU packages & separate initramfs enabled, DSA switch isolated"
+                echo "  [OK] ${dev} (${sub}): PON ONU packages & separate initramfs enabled, DSA router isolated"
                 ;;
               *)
-                if grep -q "^CONFIG_PACKAGE_kmod-zte-npu-pon=y" .config; then
-                  echo "[FAIL] Non-PON profile ${dev} unexpectedly enabled kmod-zte-npu-pon"
+                if grep -qE "^CONFIG_PACKAGE_(zte-pon-tools|luci-app-zte-pon)=y" .config; then
+                  echo "[FAIL] Non-PON profile ${dev} unexpectedly enabled PON packages"
                   exit 1
                 fi
-                echo "  [OK] ${dev}: generic/extension profile defconfig & core NPU packages verified"
+                echo "  [OK] ${dev} (${sub}): generic/extension profile defconfig & core NNP packages verified"
                 ;;
             esac
           done
