@@ -237,6 +237,25 @@ jobs:
           print(f"Bundled {repository} {release['tag_name']} as {destination} ({len(core)} bytes)")
           PY
 
+      - name: Bundle the Prism MetaCubeXD control panel
+        run: |
+          version=v1.281.1
+          archive="$(mktemp)"
+          trap 'rm -f "$archive"' EXIT
+          curl -fsSL --retry 3 --max-time 120 \
+            "https://github.com/MetaCubeX/metacubexd/releases/download/${version}/compressed-dist.tgz" \
+            -o "$archive"
+          echo "fc9da9bdeebfad817584379cb955d38188417a961e3ba2f0a345de1cdf9b0b1e  $archive" | sha256sum -c -
+          ui=files/etc/prism/ui
+          mkdir -p "$ui"
+          tar -xzf "$archive" --no-same-owner -C "$ui"
+          # Match Prism's slim UI installer.
+          find "$ui" -type f \( -iname '*.woff2' -o -iname '*.woff' -o -iname '*.ttf' -o -iname '*.otf' \) -delete
+          test -s "$ui/index.html"
+          curl -fsSL --retry 3 --max-time 60 \
+            "https://raw.githubusercontent.com/MetaCubeX/metacubexd/${version}/LICENSE" \
+            -o "$ui/LICENSE"
+
       - name: Make Carbon the default theme in the firmware
         run: |
           mkdir -p files/etc/uci-defaults
@@ -343,7 +362,8 @@ jobs:
           esac
           image="$(find bin/targets/zte/zx279133 -maxdepth 1 -type f -name '*f7005tv3*sysupgrade.bin' -print -quit)"
           test -n "$image"
-          asset="f7005tv3-sysupgrade-${revision}.bin"
+          # Match the zte,f7005tv3 board name in fwupdate auto detection.
+          asset="zte_f7005tv3-sysupgrade-${revision}.bin"
           cp "$image" "$asset"
           sha256sum "$asset" > "${asset}.sha256"
           tag="f7005tv3-${revision}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
@@ -355,7 +375,7 @@ jobs:
                gh release create "$tag" \
                  --repo "$GITHUB_REPOSITORY" \
                  --target "$CONFIG_COMMIT" \
-                 --title "F7005TV3 ${revision}" \
+                 --title "ZTE ZXHN F7005TV3 ${revision}" \
                  --notes "Upstream fxfall/ZWRT next: ${SOURCE_COMMIT}. Fork configuration: ${CONFIG_COMMIT}. Firmware revision: ${revision}." \
                  --latest; then
               break
