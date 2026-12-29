@@ -1259,6 +1259,23 @@ zte_g100_check_image() {
 	return 0
 }
 
+# Quiesce or resume the G100 shared-SPIFC 74HC595 panel LED shift register
+# around multi-op SPI-NAND erase/write sequences so indicate_upgrade timer
+# blinks cannot switch PINMUX[3] (p3-9 SCLK / p3-11 MOSI) between WREN and
+# PROG_LOAD/PROG_EXEC/BLK_ERASE.
+zte_g100_leds_quiesce() {
+	local mode="$1" t q
+
+	if [ "$mode" = "1" ]; then
+		for t in /sys/class/leds/*/trigger; do
+			[ -w "$t" ] && echo none > "$t" 2>/dev/null || true
+		done
+	fi
+	for q in /sys/bus/platform/drivers/leds-zx279133-sr/*/quiesce; do
+		[ -w "$q" ] && echo "$mode" > "$q" 2>/dev/null || true
+	done
+}
+
 # Called once the flash may already be half written. Rebooting now could
 # leave an old kernel with a new rootfs, or no kernel at all, so stay up,
 # say so on the console and in the log, and leave a shell on the serial
@@ -1289,6 +1306,7 @@ zte_g100_hold() {
 	echo "G100 sysupgrade: $msg; flash may be half written, not rebooting" > /dev/kmsg 2>/dev/null
 	sync
 
+	zte_g100_leds_quiesce 0
 	[ -w /sys/class/leds/red:alarm/brightness ] &&
 		echo 1 > /sys/class/leds/red:alarm/brightness 2>/dev/null
 	[ -w /sys/class/leds/green:status/brightness ] &&
@@ -1410,6 +1428,10 @@ zte_g100_do_upgrade() {
 	ZTE_G100_CMD="$cmd"
 	ZTE_G100_RSZ="$rsz"
 
+	# Quiesce shared-SPIFC panel LED updates before any SPI-NAND erase/write
+	# so indicate_upgrade cannot toggle PINMUX[3] mid-transaction.
+	zte_g100_leds_quiesce 1
+
 	# Drop rootfs_data before rootfs is touched: nand_upgrade_prepare_ubi
 	# removes rootfs first and ignores a failure to remove rootfs_data,
 	# which would leave the old kernel with no rootfs. If it cannot go,
@@ -1421,6 +1443,7 @@ zte_g100_do_upgrade() {
 		try=1
 		until ubirmvol "/dev/$ubidev" -N rootfs_data >/dev/null 2>&1; do
 			if [ "$try" -ge 3 ]; then
+				zte_g100_leds_quiesce 0
 				rm -f "$ZTE_G100_KTMP"
 				v "G100: cannot remove rootfs_data (busy); rootfs and kernel untouched"
 				return 1

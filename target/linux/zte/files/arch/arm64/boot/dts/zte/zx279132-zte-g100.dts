@@ -43,27 +43,35 @@
  *              pon_ben = p2-3, plus PON_POWER_ON (gpio2.15=1), BOB_CHIP_RESET
  *              (gpio2.6=1), and SerDes MUX BI_SWITCH_EN/SEL (gpio1.13=0, gpio1.14=0).
  *  - USB:      Dual non-coherent USB 3.0 xHCI (&usb2 @ 0x15008000 + &usb3 @ 0x15010000)
- *  - Front UI: 3x active-low GPIO keys (reset=gpio1.10, wlan=gpio0.1, led=gpio0.6).
- *              NOTE on 21-bit 74HC595 shift-register LEDs (OEM vid=75 ex_bits=21,
- *              gpio 96..116 -> sr_bit 0..20: 0=WAN, 1..4=PHONE1..4, 5..8=LAN1..4,
- *              9=VPN, 10=WLAN, 11=USB, 12=NET_AD, 13=2.5GE_SFP, 14=POWER, 15=LOS,
- *              16=PON, 17=SYS_RED, 18=SYS_GRE, 19=OLT_G, 20=POE/F):
- *              OEM table lists OE_LATCH=20 (gpio1.4), LED_DATA=49 (gpio3.1),
- *              LED_RST=51 (gpio3.3), LE_LATCH=52 (gpio3.4 / p3-9), and
- *              LED_CLK=54 (gpio3.6 / p3-11). On SPI-NAND boot (boot_mode == 3),
- *              pins 52..57 (p3-9..p3-12, p4-0..p4-1) carry &spifc CLK/CS/SIO0..3
- *              (PINMUX[3][31:24]=0x55, PINMUX[4][3:0]=0x5). Under Linux strict
- *              pinctrl, claiming gpio3.4..7 steals spifc_pins and causes SPI-NAND
- *              -ETIMEDOUT (-110); never bind pins 52..57 to GPIO consumers here.
+ *  - Front UI: 3x active-low GPIO keys (reset=gpio1.10, wlan=gpio0.1, led=gpio0.6)
+ *              and a 21-bit active-low LSB-first 74HC595 LED chain (OEM ex_bits=21;
+ *              sr_bit 20 = Q0 POE/F is unpopulated, shifting 20 bits offsets every
+ *              LED by 1): sr_bit 0=WAN, 1..4=PHONE1..4, 5..8=LAN1..4, 9=VPN,
+ *              10=WLAN, 11=USB, 12=MGMT, 13=SFP/2.5G, 14=POWER, 15=LOS, 16=PON,
+ *              17=SYS_RED, 18=SYS_GRE, 19=OLT_G, 20=unpopulated(POE/F).
+ *              OE_LATCH=gpio1.4 (20), LED_DATA=gpio3.1 (49), LED_RST=gpio3.3 (51),
+ *              while LE_LATCH=gpio3.4 (p3-9, 52) and LED_CLK=gpio3.6 (p3-11, 54)
+ *              physically share pads with &spifc. Rather than statically claiming
+ *              pins 52/54, leds-zx279133-sr holds spi_bus_lock(&spifc) and
+ *              transiently switches &spifc pinctrl ("led-gpio" -> "default")
+ *              around each ~45 us shift so SPI-NAND remains 100% glitch-free.
  */
 /dts-v1/;
 
 #include <dt-bindings/input/input.h>
+#include <dt-bindings/leds/common.h>
 #include "zx279132-xgpon-onu.dtsi"
 
 / {
 	model = "ZTE ZXHN G100";
 	compatible = "zte,g100", "zte,zxhn-g100", "zte,zx279132";
+
+	aliases {
+		led-boot = &led_sys_green;
+		led-failsafe = &led_sys_red;
+		led-running = &led_sys_green;
+		led-upgrade = &led_sys_green;
+	};
 
 	memory@80000000 {
 		device_type = "memory";
@@ -122,6 +130,131 @@
 			board_info_id = <0x4b>;
 			board_info_name = "G100", "V1.0";
 			outerphy_desc_name = "", "phy_RTL8226", "";
+		};
+	};
+
+	/*
+	 * Front-panel 21-bit active-low LSB-first 74HC595 shift-register LEDs
+	 * (bit 20 / Q0 is unpopulated POE/F so num-leds must remain 21).
+	 * LE_LATCH (gpio3.4 / p3-9) and LED_CLK (gpio3.6 / p3-11) share pads
+	 * with &spifc and are switched transiently under spi_bus_lock().
+	 */
+	panel_leds: panel-leds {
+		compatible = "zte,zx279133-led-sr";
+		#address-cells = <1>;
+		#size-cells = <0>;
+		data-gpios = <&gpio3 1 GPIO_ACTIVE_HIGH>;
+		output-enable-gpios = <&gpio1 4 GPIO_ACTIVE_HIGH>;
+		reset-gpios = <&gpio3 3 GPIO_ACTIVE_LOW>;
+		zte,shared-spi = <&spifc>;
+		zte,shared-spi-pinctrl-state = "led-gpio";
+		zte,shared-gpio-bank = <&gpio3>;
+		zte,shared-latch-bit = <4>;
+		zte,shared-clock-bit = <6>;
+		num-leds = <21>;
+
+		led@0 {
+			reg = <0>;
+			label = "green:net";
+		};
+
+		led@1 {
+			reg = <1>;
+			label = "green:phone1";
+		};
+
+		led@2 {
+			reg = <2>;
+			label = "green:phone2";
+		};
+
+		led@3 {
+			reg = <3>;
+			label = "green:phone3";
+		};
+
+		led@4 {
+			reg = <4>;
+			label = "green:phone4";
+		};
+
+		led@5 {
+			reg = <5>;
+			label = "green:lan1";
+		};
+
+		led@6 {
+			reg = <6>;
+			label = "green:lan2";
+		};
+
+		led@7 {
+			reg = <7>;
+			label = "green:lan3";
+		};
+
+		led@8 {
+			reg = <8>;
+			label = "green:lan4";
+		};
+
+		led@9 {
+			reg = <9>;
+			label = "green:vpn";
+		};
+
+		led_wlan: led@10 {
+			reg = <10>;
+			label = "green:wlan";
+			linux,default-trigger = "phy0tpt";
+		};
+
+		led@11 {
+			reg = <11>;
+			label = "green:usb";
+			linux,default-trigger = "usbport";
+			trigger-sources = <&usb2_port1>, <&usb3_port1>;
+		};
+
+		led@12 {
+			reg = <12>;
+			label = "green:mgmt";
+		};
+
+		led_sfp: led@13 {
+			reg = <13>;
+			label = "green:sfp";
+		};
+
+		led_power: led@14 {
+			reg = <14>;
+			label = "green:power";
+			default-state = "on";
+		};
+
+		led_los: led@15 {
+			reg = <15>;
+			label = "red:los";
+		};
+
+		led_pon: led@16 {
+			reg = <16>;
+			label = "green:pon";
+		};
+
+		led_sys_red: led@17 {
+			reg = <17>;
+			label = "red:alarm";
+		};
+
+		led_sys_green: led@18 {
+			reg = <18>;
+			label = "green:status";
+		};
+
+		led@19 {
+			reg = <19>;
+			label = "green:fttr";
 		};
 	};
 
@@ -190,6 +323,16 @@
 		      <0x54 0x04224521>,
 		      <0x64 0x01288522>,
 		      <0x68 0x0448910a>;
+
+	spifc_hold_pins: spifc-hold-pins {
+		function = "spifc";
+		pins = "p3-10", "p3-12", "p4-0", "p4-1";
+	};
+
+	spifc_led_gpio_pins: spifc-led-gpio-pins {
+		function = "gpio";
+		pins = "p3-9", "p3-11";
+	};
 };
 
 &i2c0 {
@@ -382,6 +525,9 @@
 };
 
 &spifc {
+	pinctrl-names = "default", "led-gpio";
+	pinctrl-0 = <&spifc_pins>;
+	pinctrl-1 = <&spifc_hold_pins &spifc_led_gpio_pins>;
 	spi-max-frequency = <104000000>;
 	status = "okay";
 
