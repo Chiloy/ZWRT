@@ -31,17 +31,11 @@ endef
 
 include $(INCLUDE_DIR)/kernel-defaults.mk
 
-NNP_C11_DIR:=$(TOPDIR)/../../npu-sdk/nnp/c11/nnp
-PKG_FILE_DEPENDS:=$(NNP_C11_DIR)
+PKG_FILE_DEPENDS:=$(CURDIR)/src $(CURDIR)/files
 
 define Build/Prepare
 	mkdir -p $(PKG_BUILD_DIR)
 	$(CP) ./src/* $(PKG_BUILD_DIR)/
-	$(CP) $(NNP_C11_DIR)/generated/*.h $(PKG_BUILD_DIR)/
-	$(CP) $(NNP_C11_DIR)/include/*.h $(PKG_BUILD_DIR)/
-	$(CP) $(NNP_C11_DIR)/src/*.c $(PKG_BUILD_DIR)/
-	$(CP) $(NNP_C11_DIR)/kmod/*.h $(PKG_BUILD_DIR)/
-	$(CP) $(NNP_C11_DIR)/kmod/*.c $(PKG_BUILD_DIR)/
 endef
 
 define Build/Compile

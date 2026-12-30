@@ -29,6 +29,7 @@ define Device/zte_g100
   KERNEL = kernel-bin | gzip | fit-64bit gzip $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb
   # Wi-Fi (MT7916) + Standard WED/WOE offload enabled; no prplmesh/prplmesh-helper.
   DEVICE_PACKAGES += \
+	kmod-leds-zx279133-sr \
 	kmod-mt7915e \
 	kmod-mt7916-firmware \
 	kmod-zte-nnp-wed \

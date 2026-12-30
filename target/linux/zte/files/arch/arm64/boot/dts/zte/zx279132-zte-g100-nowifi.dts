@@ -21,6 +21,10 @@
 	status = "disabled";
 };
 
+&led_wlan {
+	/delete-property/ linux,default-trigger;
+};
+
 &pcie0 {
 	status = "disabled";
 	/delete-node/ pcie@0,0;

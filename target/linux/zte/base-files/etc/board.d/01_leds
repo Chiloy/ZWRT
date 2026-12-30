@@ -69,6 +69,12 @@ zte,zx279133-sr1010|zte,zx279133-sr1010-max)
 				"link tx rx"
 		fi
 	done
+	for cand in /sys/class/leds/*:sfp; do
+		[ -e "$cand" ] || continue
+		sfp_dev="$(dt_read_label /proc/device-tree/soc/nppt@19000000 eth0)"
+		ucidef_set_led_netdev "sfp" "SFP" "${cand##*/}" "$sfp_dev" "link tx rx"
+		break
+	done
 	;;
 esac
 
