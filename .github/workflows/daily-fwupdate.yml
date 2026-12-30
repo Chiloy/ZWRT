@@ -18,23 +18,30 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     steps:
-      - name: Checkout fork nnp
+      - name: Checkout Chiloy/ZWRT nnp
         uses: actions/checkout@v4
         with:
+          ref: nnp
           fetch-depth: 0
 
-      - name: Fetch upstream ZWRT nnp
-        id: upstream
+      - name: Merge upstream nnp into fork before build
+        id: synced
         run: |
-          config_commit="$(git rev-parse HEAD)"
-          git remote add zwrt-upstream https://github.com/fxfall/ZWRT.git
-          git fetch --no-tags zwrt-upstream refs/heads/nnp:refs/remotes/zwrt-upstream/nnp
-          git switch --detach zwrt-upstream/nnp
-          git restore --source="$config_commit" --worktree -- .github/configs/f7005tv3.config
+          git fetch --no-tags https://github.com/fxfall/ZWRT.git refs/heads/nnp
+          upstream_commit="$(git rev-parse FETCH_HEAD)"
+          if ! git merge-base --is-ancestor "$upstream_commit" HEAD; then
+            git -c user.name='github-actions[bot]' \
+                -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+                merge --no-edit "$upstream_commit" || {
+              echo "::error::Resolve the upstream nnp merge in Chiloy/ZWRT before building."
+              exit 1
+            }
+            git push origin HEAD:refs/heads/nnp
+          fi
           source_commit="$(git rev-parse HEAD)"
-          echo "Building fxfall/ZWRT nnp at $source_commit with fork configuration $config_commit"
+          echo "Building Chiloy/ZWRT nnp at $source_commit (upstream $upstream_commit)"
           echo "source_commit=$source_commit" >> "$GITHUB_OUTPUT"
-          echo "config_commit=$config_commit" >> "$GITHUB_OUTPUT"
+          echo "upstream_commit=$upstream_commit" >> "$GITHUB_OUTPUT"
 
       - name: Check upstream NNP build sources
         run: |
@@ -373,8 +380,8 @@ jobs:
       - name: Publish NNP release for fwupdate
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE_COMMIT: ${{ steps.upstream.outputs.source_commit }}
-          CONFIG_COMMIT: ${{ steps.upstream.outputs.config_commit }}
+          SOURCE_COMMIT: ${{ steps.synced.outputs.source_commit }}
+          UPSTREAM_COMMIT: ${{ steps.synced.outputs.upstream_commit }}
         run: |
           revision="$(./scripts/getver.sh)"
           case "$revision" in
@@ -395,9 +402,9 @@ jobs:
             if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
                gh release create "$tag" \
                  --repo "$GITHUB_REPOSITORY" \
-                 --target "$CONFIG_COMMIT" \
+                 --target "$SOURCE_COMMIT" \
                  --title "ZTE ZXHN F7005TV3 nnp ${revision}" \
-                 --notes "Upstream fxfall/ZWRT nnp: ${SOURCE_COMMIT}. Fork configuration: ${CONFIG_COMMIT}. Firmware revision: ${revision}." \
+                 --notes "Chiloy/ZWRT nnp: ${SOURCE_COMMIT}. Upstream fxfall/ZWRT nnp: ${UPSTREAM_COMMIT}. Firmware revision: ${revision}." \
                  --latest; then
               break
             fi
