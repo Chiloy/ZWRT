@@ -22,6 +22,12 @@ return view.extend({
 			(typeof L !== 'undefined' && typeof L.require === 'function')
 				? L.require('zmesh.floorplan').then(function(mod) {
 					self._floorplan = mod || null;
+					if (mod && typeof mod.hydrateStore === 'function') {
+						return L.require('zmesh.api').then(function(zapi) {
+							if (zapi && typeof zapi.ensureTopoStore === 'function')
+								return zapi.ensureTopoStore();
+						}).catch(function() {});
+					}
 				}).catch(function() {
 					self._floorplan = null;
 				})

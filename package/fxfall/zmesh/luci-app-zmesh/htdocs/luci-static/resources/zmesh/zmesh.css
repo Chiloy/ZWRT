@@ -281,7 +281,10 @@ body.dark .zmesh-modal {
 	font-family: var(--zmesh-mono);
 }
 
-.zmesh-btn {
+.zmesh-btn,
+.zmesh-root a.zmesh-btn,
+.zmesh-root a.zmesh-btn:link,
+.zmesh-root a.zmesh-btn:visited {
 	border-radius: var(--zmesh-radius-sm);
 	border: 1px solid var(--zmesh-border-strong);
 	background: var(--zmesh-surface);
@@ -294,10 +297,15 @@ body.dark .zmesh-modal {
 	align-items: center;
 	gap: 5px;
 	padding: 6px 13px;
+	height: auto;
+	line-height: 1.35;
 }
 
-.zmesh-btn:hover:not([disabled]) {
+.zmesh-btn:hover:not([disabled]),
+.zmesh-root a.zmesh-btn:hover {
 	border-color: var(--zmesh-accent);
+	color: var(--zmesh-text);
+	text-decoration: none;
 }
 
 .zmesh-btn[disabled] {
@@ -310,16 +318,23 @@ body.dark .zmesh-modal {
 	padding: 4px 9px;
 }
 
-.zmesh-btn-primary {
+.zmesh-btn-primary,
+.zmesh-root a.zmesh-btn-primary,
+.zmesh-root a.zmesh-btn-primary:link,
+.zmesh-root a.zmesh-btn-primary:visited,
+.zmesh-root a.zmesh-btn-primary:active {
 	background: #2563eb;
 	color: #ffffff;
 	border-color: #2563eb;
+	text-decoration: none;
 }
 
-.zmesh-btn-primary:hover:not([disabled]) {
+.zmesh-btn-primary:hover:not([disabled]),
+.zmesh-root a.zmesh-btn-primary:hover {
 	background: #1d4ed8;
 	color: #ffffff;
 	border-color: #1d4ed8;
+	text-decoration: none;
 }
 
 .zmesh-btn-danger {

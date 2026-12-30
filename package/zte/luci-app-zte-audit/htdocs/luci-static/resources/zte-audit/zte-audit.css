@@ -1271,8 +1271,12 @@
 
 :root[data-darkmode="true"] .zaudit-root,
 :root[data-design-dark="true"] .zaudit-root,
+:root[data-theme="dark"] .zaudit-root,
+:root[data-argon-mode="dark"] .zaudit-root,
 :root[data-darkmode="true"] .zaudit-detail-grid,
-:root[data-design-dark="true"] .zaudit-detail-grid {
+:root[data-design-dark="true"] .zaudit-detail-grid,
+:root[data-theme="dark"] .zaudit-detail-grid,
+:root[data-argon-mode="dark"] .zaudit-detail-grid {
 	--zaudit-accent: var(--primary, #60a5fa);
 	--zaudit-danger: #f87171;
 	--zaudit-warn: #fbbf24;
@@ -1294,13 +1298,15 @@
 }
 
 :root[data-darkmode="true"] .zaudit-b-l4,
-:root[data-design-dark="true"] .zaudit-b-l4 {
+:root[data-design-dark="true"] .zaudit-b-l4,
+:root[data-theme="dark"] .zaudit-b-l4,
+:root[data-argon-mode="dark"] .zaudit-b-l4 {
 	color: #cbd5e1;
 }
 
 @media (prefers-color-scheme: dark) {
-	:root:not([data-darkmode="false"]):not([data-design-dark="false"]) .zaudit-root,
-	:root:not([data-darkmode="false"]):not([data-design-dark="false"]) .zaudit-detail-grid {
+	:root:not([data-darkmode="false"]):not([data-design-dark="false"]):not([data-theme="light"]):not([data-argon-mode="light"]) .zaudit-root,
+	:root:not([data-darkmode="false"]):not([data-design-dark="false"]):not([data-theme="light"]):not([data-argon-mode="light"]) .zaudit-detail-grid {
 		--zaudit-accent: var(--primary, #60a5fa);
 		--zaudit-danger: #f87171;
 		--zaudit-warn: #fbbf24;
@@ -1321,7 +1327,7 @@
 		--zaudit-series-l4: #cbd5e1;
 	}
 
-	:root:not([data-darkmode="false"]):not([data-design-dark="false"]) .zaudit-b-l4 {
+	:root:not([data-darkmode="false"]):not([data-design-dark="false"]):not([data-theme="light"]):not([data-argon-mode="light"]) .zaudit-b-l4 {
 		color: #cbd5e1;
 	}
 }

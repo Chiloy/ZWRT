@@ -2024,14 +2024,14 @@ return view.extend({
 			var link = document.createElement('link');
 			link.id = 'zaudit-css';
 			link.rel = 'stylesheet';
-			link.href = L.resource('zte-audit/zte-audit.css') + '?v=1.0.0-r10';
+			link.href = L.resource('zte-audit/zte-audit.css') + '?v=1.0.0-r11';
 			document.head.appendChild(link);
 		}
 		if (!document.getElementById('zaudit-console-css')) {
 			var clink = document.createElement('link');
 			clink.id = 'zaudit-console-css';
 			clink.rel = 'stylesheet';
-			clink.href = L.resource('zte-audit/console.css') + '?v=1.0.0-r3';
+			clink.href = L.resource('zte-audit/console.css') + '?v=1.0.0-r4';
 			document.head.appendChild(clink);
 		}
 		return Promise.all([

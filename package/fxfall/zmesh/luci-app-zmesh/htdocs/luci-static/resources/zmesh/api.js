@@ -432,7 +432,7 @@ function ensureCss() {
 	var link = document.createElement('link');
 	link.id = CSS_ID;
 	link.rel = 'stylesheet';
-	link.href = L.resource('zmesh/zmesh.css') + '?v=3.1.0-r1';
+	link.href = L.resource('zmesh/zmesh.css') + '?v=3.1.0-r2';
 	document.head.appendChild(link);
 }
 

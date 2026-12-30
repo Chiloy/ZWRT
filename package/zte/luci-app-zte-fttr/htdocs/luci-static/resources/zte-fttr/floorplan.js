@@ -246,6 +246,10 @@ function renderCard(ctx) {
 
 	var savePositions = function() {
 		var map = {};
+		try {
+			var prev = fp.getDevicePositions(plan.id) || {};
+			Object.keys(prev).forEach(function(k) { map[k] = prev[k]; });
+		} catch (e) {}
 		devices.forEach(function(d) { map[d.key] = { x: pos[d.key].x, y: pos[d.key].y }; });
 		try {
 			fp.saveDevicePositions(map, plan.id);
