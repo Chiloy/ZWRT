@@ -150,7 +150,8 @@ struct owrt_peer {
 	uint64_t           denied_steps;   /* refused with a fresh login, bit = step */
 	bool               ft_state_known;
 	bool               ft_enabled;
-	uint16_t           ft_mdid;
+	uint16_t           ft_mdid[2];
+	bool               ft_mdid_band_set[2];
 	bool               pending_ac_vap;
 	uint8_t            ac_net_vid_cursor;
 	uint8_t            ac_vap_cursor;
@@ -601,6 +602,21 @@ static void wipe_peer(struct owrt_peer *p)
 	zmesh_wipe_secret(p, sizeof(*p));
 	p->fd = -1;
 }
+
+#ifndef ZMESH_MOD_BUILTIN
+/* All IR contexts share this table until the module is unloaded. */
+__attribute__((destructor)) static void owrt_release_peers(void)
+{
+	size_t i;
+
+	if (!g_owrt_peers)
+		return;
+	for (i = 0U; i < ZMESH_MAX_NODES; ++i)
+		wipe_peer(&g_owrt_peers[i]);
+	free(g_owrt_peers);
+	g_owrt_peers = NULL;
+}
+#endif
 
 static struct owrt_peer *get_or_alloc_peer(const uint8_t al_mac[6])
 {
@@ -1183,7 +1199,8 @@ static bool build_ubus_http_req(struct owrt_peer *p,
 			bool can_ft = p->ft_enabled && strcmp(enc, "none") != 0 &&
 				      strlen(eff_pass) >= 8U;
 			bool is_sae = (strcmp(enc, "sae") == 0 || strcmp(enc, "sae-mixed") == 0);
-			uint16_t mdid = p->ft_mdid ? p->ft_mdid : 0x5A4DU;
+			uint8_t fb = (step == OWRT_STEP_UCI_SET_2G) ? 0U : 1U;
+			uint16_t mdid = p->ft_mdid[fb] ? p->ft_mdid[fb] : (p->ft_mdid[0] ? p->ft_mdid[0] : 0x5A4DU);
 			if (can_ft && is_sae) {
 				char kh[33];
 				if (zmesh_derive_ft_kh_key(eff_pass, mdid, eff_ssid, kh)) {
@@ -3883,15 +3900,19 @@ static zmesh_err_t owrt_ubus_exec_action(const struct zmesh_mod_host_api *host,
 		return ZMESH_OK;
 	}
 
-	case ZMESH_ACT_SYNC_FT:
+	case ZMESH_ACT_SYNC_FT: {
+		uint16_t md = act->mdid ? act->mdid : 0x5A4DU;
 		p->ft_state_known = true;
 		p->ft_enabled = act->ft_enable;
-		p->ft_mdid = act->mdid ? act->mdid : 0x5A4DU;
+		p->ft_mdid[0] = md;
+		if (!p->ft_mdid_band_set[1])
+			p->ft_mdid[1] = md;
 		p->pending_sync = true;
 		p->write_tries = 0U;
 		p->next_allowed_ms = 0ULL;
 		drive_peer(host, target);
 		return ZMESH_OK;
+	}
 
 	case ZMESH_ACT_APPLY_VAP_PLAN: {
 		const struct zmesh_ext_ac_vap_plan_msg *vmsg =
@@ -3901,11 +3922,42 @@ static zmesh_err_t owrt_ubus_exec_action(const struct zmesh_mod_host_api *host,
 		p->ac_vap_plan = *vmsg;
 		p->ac_net_vid_cursor = 0U;
 		p->ac_vap_cursor = 0U;
-		if (vmsg->vap_count > 0U && vmsg->vaps[0].vlan_id < 2U) {
-			p->ft_state_known = true;
-			p->ft_enabled = (vmsg->vaps[0].vap_flags & ZMESH_VAP_F_11R) != 0U;
-			p->ft_mdid = vmsg->vaps[0].mdid ? vmsg->vaps[0].mdid : 0x5A4DU;
-			p->pending_sync = true;
+		p->ft_mdid_band_set[0] = false;
+		p->ft_mdid_band_set[1] = false;
+		{
+			uint8_t vi;
+			bool matched_ft = false;
+			bool any_11r = false;
+			for (vi = 0U; vi < vmsg->vap_count; ++vi) {
+				const struct zmesh_wire_ac_vap *v = &vmsg->vaps[vi];
+				uint16_t vmd;
+				if (v->vlan_id >= 2U)
+					continue;
+				vmd = v->mdid ? v->mdid : 0x5A4DU;
+				if ((v->band_mask & 1U) != 0U && !p->ft_mdid_band_set[0]) {
+					p->ft_mdid[0] = vmd;
+					p->ft_mdid_band_set[0] = true;
+					matched_ft = true;
+					if ((v->vap_flags & ZMESH_VAP_F_11R) != 0U)
+						any_11r = true;
+				}
+				if ((v->band_mask & 0x0EU) != 0U && !p->ft_mdid_band_set[1]) {
+					p->ft_mdid[1] = vmd;
+					p->ft_mdid_band_set[1] = true;
+					matched_ft = true;
+					if ((v->vap_flags & ZMESH_VAP_F_11R) != 0U)
+						any_11r = true;
+				}
+			}
+			if (matched_ft) {
+				if (!p->ft_mdid_band_set[0])
+					p->ft_mdid[0] = p->ft_mdid[1];
+				if (!p->ft_mdid_band_set[1])
+					p->ft_mdid[1] = p->ft_mdid[0];
+				p->ft_state_known = true;
+				p->ft_enabled = any_11r;
+				p->pending_sync = true;
+			}
 		}
 		p->pending_ac_vap = true;
 		p->pending_ac_vap = owrt_has_more_ac_net_vlan(p) || owrt_has_more_ac_vaps(p);
