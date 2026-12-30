@@ -90,6 +90,8 @@ jobs:
           )
           print(f'Installing {len(candidates)} selected feed packages')
           PY
+          # drill is a subpackage of ldns, so the directory scan cannot find it.
+          ./scripts/feeds install drill
           if [ -s /tmp/selected-feed-packages ]; then
             ./scripts/feeds install $(cat /tmp/selected-feed-packages)
           fi
@@ -127,6 +129,8 @@ jobs:
           grep -qx 'CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005tv3=y' .config
           grep -qx 'CONFIG_TARGET_PROFILE="DEVICE_zte_f7005tv3"' .config
           grep -qx 'CONFIG_PACKAGE_kmod-nnp=y' .config
+          grep -qx 'CONFIG_PACKAGE_drill=y' .config
+          grep -qx 'CONFIG_PACKAGE_ddns-scripts-aliyun=y' .config
           grep -qx 'CONFIG_PACKAGE_luci-app-fwupdate=y' .config
           grep -qx 'CONFIG_PACKAGE_luci-app-prism=y' .config
           if grep -Eq '^CONFIG_PACKAGE_sing-box=([ym])$' .config; then
