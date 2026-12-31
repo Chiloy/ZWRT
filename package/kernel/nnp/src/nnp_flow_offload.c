@@ -2989,6 +2989,8 @@ static int nnp_parse_cls_rule_ctx(struct nnp_kmod_priv *vpriv,
 	if (!has_redirect || (pa->is_snat && pa->is_dnat) ||
 	    (pa->is_snat66 && pa->is_dnat66))
 		return -EOPNOTSUPP;
+	if (pa->out_port == NNP_NNP_FTTR_UNI_PORT)
+		return -EOPNOTSUPP;
 
 	if (pa->l2.rewrite_mac) {
 		u8 eth_bytes[12];
@@ -3154,6 +3156,8 @@ static int nnp_parse_cls_rule_ctx(struct nnp_kmod_priv *vpriv,
 		ret = nnp_pon_resolve_offload_uplink(&vpriv->base,
 						      v2_nh->outer_tci,
 						      &qid9, &gem_id);
+		/* Only the live EPON lookup can return a valid zero ID. */
+		v2_nh->pon_llid0 = !ret && gem_id == 0U;
 		if (ret)
 			ret = nnp_pon_lookup_gem_by_vlan(
 				vpriv->v2_drv, v2_nh->outer_tci & 0x0fffU,

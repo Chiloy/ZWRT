@@ -450,6 +450,17 @@ struct nnp_tx_slot {
 	u32 len;
 };
 
+/* IDM queue 0 is shared by OMCI and EPON OAM. Protected by q0_tx_lock. */
+struct nnp_q0_stats {
+	u64 epoch;
+	u64 done_delta;
+	u64 done_wraps;
+	u64 reclaimed;
+	u64 excess_events;
+	u64 excess;
+	u64 full;
+};
+
 struct nnp_ge_subport {
 	struct nnp_priv *priv;
 	struct net_device *ndev;
@@ -594,8 +605,14 @@ struct nnp_priv {
 	struct net_device *pon_ndev;
 	struct nnp_pon_ctx *pon;
 	u32 ssch_port_rate_kbps[NNP_TM_UNI_HW_PORT_MAX];
+	u32 ssch_port_cap_raw[NNP_TM_UNI_HW_PORT_MAX];
+	bool ssch_port_user_override[NNP_TM_UNI_HW_PORT_MAX];
 	u32 ssch_queue_rate_kbps[NNP_TM_UNI_HW_PORT_MAX * NNP_SSCH_QUEUES_PER_PORT];
+	u32 ssch_queue_cap_raw[NNP_TM_UNI_HW_PORT_MAX * NNP_SSCH_QUEUES_PER_PORT];
 	u8 ssch_port_sp_mask[NNP_TM_UNI_HW_PORT_MAX];
+	struct work_struct companion_pace_work;
+	bool companion_lan_link;
+	int companion_lan_speed;
 	struct notifier_block oc_nb;
 	bool oc_nb_registered;
 	u32 fw_crc32;
@@ -665,6 +682,7 @@ struct nnp_priv {
 	u64 tx_pon_data_frames;
 	u64 tx_q0_omci_frames;
 	u64 tx_q0_oam_frames;
+	struct nnp_q0_stats q0_stats;
 	u64 tx_hw_csum_ok;
 	u64 tx_sw_csum_fallback;
 	u32 rx_last_dma;
@@ -770,10 +788,17 @@ int nnp_format_hwdump_v1_json(const struct nnp_hw_snapshot *snap,
 			       size_t out_cap);
 extern const struct ethtool_ops nnp_ethtool_ops;
 
+int nnp_tm_configure_port_shaper_cap_locked(struct nnp_priv *priv,
+					     u8 uni_hw_port, u32 rate_kbps,
+					     u32 cap_raw);
 int nnp_tm_configure_port_shaper_locked(struct nnp_priv *priv, u8 uni_hw_port,
 					 u32 rate_kbps);
 int nnp_tm_configure_port_shaper(struct nnp_priv *priv, u8 uni_hw_port,
 				  u32 rate_kbps);
+int nnp_tm_configure_queue_shaper_cap_locked(struct nnp_priv *priv,
+					      u8 uni_hw_port, u8 qid,
+					      u32 rate_kbps, u16 dwrr_weight,
+					      u32 cap_raw);
 int nnp_tm_configure_queue_shaper_locked(struct nnp_priv *priv,
 					  u8 uni_hw_port, u8 qid,
 					  u32 rate_kbps, u16 dwrr_weight);

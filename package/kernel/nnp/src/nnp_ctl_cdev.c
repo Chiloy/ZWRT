@@ -35,7 +35,6 @@
 
 #include "nnp_kmod.h"
 #include "nnp_pon_hw.h"
-#include "nnp_base_hw_abi.h"
 #include "nnp_ext_api.h"
 #include "nnp_uapi.h"
 #include "nnp_ext_internal.h"
@@ -1038,12 +1037,18 @@ static long nnp_ctl_qos_op(struct nnp_ctl_state *ctl, void __user *argp)
 		mutex_lock(&priv->datapath_lock);
 		if (port_ok && hw_port >= NNP_TM_UNI_HW_PORT_MIN &&
 		    hw_port <= NNP_TM_UNI_HW_PORT_MAX) {
-			if (req->queue == 0xffU)
-				hw_rc = nnp_tm_configure_port_shaper_locked(
-					priv, hw_port, req->rate_kbps);
-			else if (req->queue < 8U)
-				hw_rc = nnp_tm_configure_queue_shaper_locked(
-					priv, hw_port, req->queue, req->rate_kbps, 0U);
+			if (req->queue == 0xffU) {
+				hw_rc = nnp_tm_configure_port_shaper_cap_locked(
+					priv, hw_port, req->rate_kbps,
+					req->cap_raw);
+				if (!hw_rc)
+					priv->ssch_port_user_override[hw_port - 1U] =
+						(req->rate_kbps != 0U);
+			} else if (req->queue < 8U) {
+				hw_rc = nnp_tm_configure_queue_shaper_cap_locked(
+					priv, hw_port, req->queue,
+					req->rate_kbps, 0U, req->cap_raw);
+			}
 		}
 		mutex_unlock(&priv->datapath_lock);
 
@@ -1074,12 +1079,14 @@ static long nnp_ctl_qos_op(struct nnp_ctl_state *ctl, void __user *argp)
 		mutex_lock(&priv->datapath_lock);
 		if (port_ok && hw_port >= NNP_TM_UNI_HW_PORT_MIN &&
 		    hw_port <= NNP_TM_UNI_HW_PORT_MAX) {
-			if (req->queue == 0xffU)
-				(void)nnp_tm_configure_port_shaper_locked(
-					priv, hw_port, 0U);
-			else if (req->queue < 8U)
-				(void)nnp_tm_configure_queue_shaper_locked(
-					priv, hw_port, req->queue, 0U, 0U);
+			if (req->queue == 0xffU) {
+				priv->ssch_port_user_override[hw_port - 1U] = false;
+				(void)nnp_tm_configure_port_shaper_cap_locked(
+					priv, hw_port, 0U, 0U);
+			} else if (req->queue < 8U) {
+				(void)nnp_tm_configure_queue_shaper_cap_locked(
+					priv, hw_port, req->queue, 0U, 0U, 0U);
+			}
 		}
 		mutex_unlock(&priv->datapath_lock);
 		break;
@@ -1836,7 +1843,6 @@ static long nnp_ctl_mesh_roam(struct nnp_ctl_state *ctl, void __user *argp)
 	struct nnp_kmod_priv *vpriv = ctl->vpriv;
 	struct nnp_priv *priv = &vpriv->base;
 	struct zte_npu_mesh_roam_req req;
-	struct nnp_l2_fdb_spec fdb_spec;
 	bool flush_all;
 	u16 wcid_hint12;
 	u32 flushed_fdb = 0U, flushed_flows = 0U, i;
@@ -1851,24 +1857,17 @@ static long nnp_ctl_mesh_roam(struct nnp_ctl_state *ctl, void __user *argp)
 	wcid_hint12 = flush_all ? 0U :
 		      nnp_wifi_lookup_wcid_by_mac(vpriv, req.sta_mac);
 
-	memset(&fdb_spec, 0, sizeof(fdb_spec));
-	ether_addr_copy(fdb_spec.dmac, req.sta_mac);
-	fdb_spec.vid12 = req.vid & 0x0fffU;
-
 	mutex_lock(&priv->datapath_lock);
-	if (!flush_all)
-		nnp_l2_fdb_evict_mac_locked(vpriv, req.sta_mac,
-					    req.vid & 0x0fffU);
+	if (!flush_all) {
+		if (nnp_l2_fdb_evict_mac_locked(vpriv, req.sta_mac,
+						req.vid & 0x0fffU))
+			flushed_fdb++;
+		if (nnp_fttr_fdb_invalidate_mac_locked(vpriv, req.sta_mac,
+						       req.vid & 0x0fffU,
+						       req.vid == 0U))
+			flushed_fdb++;
+	}
 	if (vpriv->v2_drv && vpriv->v2_drv->fw_loaded) {
-		struct nnp_driver *drv = vpriv->v2_drv;
-
-		if (!flush_all) {
-			if (nnp_drv_fttr_node_del(drv, req.sta_mac,
-						  req.vid & 0x0fffU) == 0)
-				flushed_fdb++;
-			if (nnp_drv_l2_fdb_del(drv, &fdb_spec) == 0)
-				flushed_fdb++;
-		}
 		flushed_flows = nnp_flow_offload_evict_roam_locked(
 			vpriv, req.sta_mac, wcid_hint12, flush_all);
 	}
@@ -2359,6 +2358,30 @@ static int nnp_dbg_ext_hooks_show(struct seq_file *m, void *v)
 }
 DEFINE_SHOW_ATTRIBUTE(nnp_dbg_ext_hooks);
 
+static void nnp_dbg_q0_show(struct seq_file *m, struct nnp_priv *priv)
+{
+	struct nnp_q0_stats stats;
+	unsigned long flags;
+	u64 omci, oam;
+	u16 pending, done;
+
+	/* Use only the last reclaim sample. Reading this file must not poll IDM. */
+	spin_lock_irqsave(&priv->q0_tx_lock, flags);
+	stats = priv->q0_stats;
+	omci = priv->tx_q0_omci_frames;
+	oam = priv->tx_q0_oam_frames;
+	pending = priv->q0_tx_pending;
+	done = priv->q0_tx_done_hw;
+	spin_unlock_irqrestore(&priv->q0_tx_lock, flags);
+
+	seq_printf(m, "q0_epoch=%llu q0_submitted=%llu q0_omci=%llu q0_oam=%llu "
+		   "q0_pending=%u q0_full=%llu q0_done16=%u q0_done_wraps=%llu "
+		   "q0_done_delta=%llu q0_reclaimed=%llu q0_excess_events=%llu q0_excess=%llu\n",
+		   stats.epoch, omci + oam, omci, oam, pending, stats.full, done,
+		   stats.done_wraps, stats.done_delta, stats.reclaimed,
+		   stats.excess_events, stats.excess);
+}
+
 static int nnp_dbg_pon_status_show(struct seq_file *m, void *v)
 {
 	struct nnp_kmod_priv *vpriv = m->private;
@@ -2379,6 +2402,7 @@ static int nnp_dbg_pon_status_show(struct seq_file *m, void *v)
 		   pon->omci_tx_mode, pon->active_tx_path);
 	seq_printf(m, "sn=%s loid=%s loid_status=%u eqd=%u\n",
 		   pon->sn_str, pon->loid_str, pon->loid_auth_status, pon->hw_eqd);
+	nnp_dbg_q0_show(m, &vpriv->base);
 	seq_printf(m, "ploam_rx=%u ploam_tx=%u omci_rx=%u omci_tx=%u irq=%llu\n",
 		   pon->ploam_rx_cnt, pon->ploam_tx_cnt,
 		   pon->omci_rx_cnt, pon->omci_tx_cnt, pon->irq_cnt);
@@ -2631,8 +2655,9 @@ static int nnp_dbg_tm_show(struct seq_file *m, void *v)
 			   zx279133_nppt_rate_get());
 	}
 	for (p = 0U; p < NNP_TM_UNI_HW_PORT_MAX; ++p) {
-		seq_printf(m, "  uni_port[%u]: port_rate_kbps=%u sp_mask=0x%02x\n",
+		seq_printf(m, "  uni_port[%u]: port_rate_kbps=%u cap_raw=%u sp_mask=0x%02x\n",
 			   p, priv->ssch_port_rate_kbps[p],
+			   priv->ssch_port_cap_raw[p],
 			   priv->ssch_port_sp_mask[p]);
 	}
 	return 0;

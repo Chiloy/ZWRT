@@ -7,12 +7,14 @@
 #endif
 
 #include "zmeshd_local_hapd.h"
+#include "zmesh_btm.h"
 
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
+#include <limits.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -378,24 +380,30 @@ static void unescape_hapd_ssid(const char *src, char *dst, size_t dst_cap)
 
 /*
  * hostapd lists all BSSs of a radio in its STATUS, whichever socket is asked.
- * Index of @ifname there ("bss[1]=ra1"), 0 when it is not in it.
+ * Use index 0 for old replies without a BSS list. If there is a list,
+ * never substitute the first BSS for a missing (or truncated) entry.
  */
-static unsigned int status_bss_index(const char *status, const char *ifname)
+static int status_bss_index(const char *status, const char *ifname)
 {
 	const char *p = status;
 	size_t n = strlen(ifname);
+	bool listed = false;
 
 	while ((p = strstr(p, "bss[")) != NULL) {
 		char *end;
-		unsigned long i = strtoul(p + 4, &end, 10);
+		unsigned long i;
 
-		if ((p == status || p[-1] == '\n') && strncmp(end, "]=", 2U) == 0 &&
-		    strncmp(end + 2, ifname, n) == 0 &&
-		    (end[2U + n] == '\n' || end[2U + n] == '\0'))
-			return (unsigned int)i;
+		if (p == status || p[-1] == '\n' || p[-1] == '\r') {
+			listed = true;
+			i = strtoul(p + 4, &end, 10);
+			if (isdigit((unsigned char)p[4]) && i <= INT_MAX &&
+			    strncmp(end, "]=", 2U) == 0 && strncmp(end + 2, ifname, n) == 0 &&
+			    (end[2U + n] == '\n' || end[2U + n] == '\r' || end[2U + n] == '\0'))
+				return (int)i;
+		}
 		p += 4;
 	}
-	return 0U;
+	return listed ? -1 : 0;
 }
 
 ZMESH_NOINLINE
@@ -407,13 +415,14 @@ static void poll_one_vap_status(struct zmeshd_local_hapd *lh, size_t slot)
 	int freq = 0, ch = 0, chwidth = -1, sec_ch = 0;
 	int ieee80211be = 0, ieee80211ax = 0, ieee80211ac = 0;
 	char k_bssid[24], k_ssid[24], k_num[24];
-	unsigned int bi;
-	bool enabled = true;
+	int bi;
+	bool enabled = false;
 
-	if (!v->active) {
-		r->present = false;
+	/* A STATUS reply is a snapshot. Do not carry a BSSID or channel over
+	 * from a previous poll while hostapd is bringing the AP back up. */
+	memset(r, 0, sizeof(*r));
+	if (!v->active)
 		return;
-	}
 
 	if (v->ev_fd >= 0 && !v->attached) {
 		struct pollfd pfd = { .fd = v->ev_fd, .events = POLLIN, .revents = 0 };
@@ -425,29 +434,26 @@ static void poll_one_vap_status(struct zmeshd_local_hapd *lh, size_t slot)
 		}
 	}
 
-	if (hapd_cmd_request(lh, v, "STATUS", lh->rx_buf, sizeof(lh->rx_buf)) <= 0) {
-		r->present = false;
+	if (hapd_cmd_request(lh, v, "STATUS", lh->rx_buf, sizeof(lh->rx_buf)) <= 0 ||
+	    (bi = status_bss_index(lh->rx_buf, v->ifname)) < 0) {
+		v->last_nr_hash = 0U;
 		return;
 	}
 
-	r->present = true;
-	r->nr_hash = v->last_nr_hash;
 	memcpy(r->ifname, v->ifname, sizeof(r->ifname));
 	r->ifname[sizeof(r->ifname) - 1U] = '\0';
-	r->valid = ZMESH_RV_CHANNEL | ZMESH_RV_BW | ZMESH_RV_STA | ZMESH_RV_STATE;
-	r->chan_util_pct = 0U;
-	bi = status_bss_index(lh->rx_buf, r->ifname);
-	(void)snprintf(k_bssid, sizeof(k_bssid), "bssid[%u]=", bi);
-	(void)snprintf(k_ssid, sizeof(k_ssid), "ssid[%u]=", bi);
-	(void)snprintf(k_num, sizeof(k_num), "num_sta[%u]=", bi);
+	r->valid = ZMESH_RV_CHANNEL | ZMESH_RV_BW | ZMESH_RV_STA;
+	(void)snprintf(k_bssid, sizeof(k_bssid), "bssid[%d]=", bi);
+	(void)snprintf(k_ssid, sizeof(k_ssid), "ssid[%d]=", bi);
+	(void)snprintf(k_num, sizeof(k_num), "num_sta[%d]=", bi);
 
-	for (line = strtok_r(lh->rx_buf, "\n", &savep);
+	for (line = strtok_r(lh->rx_buf, "\r\n", &savep);
 	     line != NULL;
-	     line = strtok_r(NULL, "\n", &savep)) {
+	     line = strtok_r(NULL, "\r\n", &savep)) {
 		if (strncmp(line, "state=", 6U) == 0) {
-			if (strncmp(line + 6U, "DISABLED", 8U) == 0 ||
-			    strncmp(line + 6U, "UNINITIALIZED", 13U) == 0)
-				enabled = false;
+			/* DFS (CAC), ACS and other startup states cannot take a roam. */
+			r->valid |= ZMESH_RV_STATE;
+			enabled = strcmp(line + 6U, "ENABLED") == 0;
 		} else if (strncmp(line, k_bssid, strlen(k_bssid)) == 0 ||
 			   strncmp(line, "bssid=", 6U) == 0) {
 			const char *val = strchr(line, '=') + 1;
@@ -493,8 +499,12 @@ static void poll_one_vap_status(struct zmeshd_local_hapd *lh, size_t slot)
 		}
 	}
 
+	r->present = (r->valid & ZMESH_RV_STATE) != 0U;
 	r->disabled = !enabled;
 	r->up = enabled;
+	if (!enabled)
+		v->last_nr_hash = 0U;
+	r->nr_hash = v->last_nr_hash;
 	if (ch > 0 && ch <= 255)
 		r->channel = (uint8_t)ch;
 	if (freq >= 5925)
@@ -894,11 +904,12 @@ zmesh_err_t zmeshd_local_hapd_send_btm(struct zmeshd_local_hapd *lh,
 {
 	size_t i, pos;
 	int slot = -1;
-	char smac[18];
+	char smac[18], fallback[34];
 	bool is_soft;
 	int n;
 
-	if (!lh || !req || zmesh_mac_is_zero(req->sta_mac))
+	if (!lh || !req || zmesh_mac_is_zero(req->sta_mac) ||
+	    req->cand_count > ZMESH_MAX_BTM_CANDS)
 		return ZMESH_ERR_INVAL;
 
 	for (i = 0U; i < ZMESHD_LOCAL_MAX_VAPS; ++i) {
@@ -939,45 +950,29 @@ zmesh_err_t zmeshd_local_hapd_send_btm(struct zmeshd_local_hapd *lh,
 		return ZMESH_ERR_NOSPC;
 	pos = (size_t)n;
 
-	if (req->cand_count > 0U) {
-		for (i = 0U; i < req->cand_count && i < ZMESH_MAX_BTM_CANDS; ++i) {
-			const char *hx = req->cand_nr_hex[i];
-			if (strlen(hx) >= 26U) {
-				/* Decode 13B/16B NR hex into hostapd neighbor=<bssid>,0x<info>,<op>,<ch>,<phy> */
-				char bss_s[18];
-				char b0[3] = { hx[12], hx[13], 0 }, b1[3] = { hx[14], hx[15], 0 };
-				char b2[3] = { hx[16], hx[17], 0 }, b3[3] = { hx[18], hx[19], 0 };
-				char oc_s[3] = { hx[20], hx[21], 0 };
-				char ch_s[3] = { hx[22], hx[23], 0 };
-				char ph_s[3] = { hx[24], hx[25], 0 };
-				uint32_t info_le = (uint32_t)strtoul(b0, NULL, 16) |
-						   ((uint32_t)strtoul(b1, NULL, 16) << 8) |
-						   ((uint32_t)strtoul(b2, NULL, 16) << 16) |
-						   ((uint32_t)strtoul(b3, NULL, 16) << 24);
-				(void)snprintf(bss_s, sizeof(bss_s),
-					       "%c%c:%c%c:%c%c:%c%c:%c%c:%c%c",
-					       hx[0], hx[1], hx[2], hx[3], hx[4], hx[5],
-					       hx[6], hx[7], hx[8], hx[9], hx[10], hx[11]);
-				n = snprintf(lh->cmd_buf + pos, sizeof(lh->cmd_buf) - pos,
-					     " neighbor=%s,0x%08x,%lu,%lu,%lu",
-					     bss_s, (unsigned)info_le,
-					     strtoul(oc_s, NULL, 16),
-					     strtoul(ch_s, NULL, 16),
-					     strtoul(ph_s, NULL, 16));
-				if (n > 0 && pos + (size_t)n < sizeof(lh->cmd_buf))
-					pos += (size_t)n;
-			}
-		}
-	} else if (!zmesh_mac_is_zero(req->dst_bssid)) {
-		char dbss[18];
-		uint8_t band = (req->dst_channel <= 14U) ? 0U : 1U;
-		uint8_t opc = req->dst_op_class ? req->dst_op_class :
-			      zmesh_calc_global_opclass(band, req->dst_channel ? req->dst_channel : 36U, 80U);
-		zmesh_format_mac(req->dst_bssid, dbss);
-		(void)snprintf(lh->cmd_buf + pos, sizeof(lh->cmd_buf) - pos,
-			       " neighbor=%s,0x00260806,%u,%u,14",
-			       dbss, (unsigned)opc,
-			       (unsigned)(req->dst_channel ? req->dst_channel : 36U));
+	if (!req->cand_count) {
+		uint8_t ch = req->dst_channel ? req->dst_channel : 36U;
+		uint8_t band = (ch <= 14U) ? 0U : 1U;
+
+		if (req->dst_op_class >= 131U && req->dst_op_class <= 137U)
+			band = 2U;
+		if (!zmesh_is_verified_unicast_bssid(req->dst_bssid) ||
+		    zmesh_build_11k_nr_body(req->dst_bssid, band, ch, 80U, true, false,
+					     false, 0U, NULL, 0U, fallback, sizeof(fallback)) != 13U)
+			return ZMESH_ERR_INVAL;
+	}
+	for (i = 0U; i < (req->cand_count ? req->cand_count : 1U); ++i) {
+		char arg[64];
+		zmesh_err_t rc = zmesh_format_btm_neighbor(
+			req->cand_count ? req->cand_nr_hex[i] : fallback,
+			req->cand_count ? 0U : req->dst_op_class, arg, sizeof(arg));
+
+		if (rc != ZMESH_OK)
+			return rc;
+		n = snprintf(lh->cmd_buf + pos, sizeof(lh->cmd_buf) - pos, " %s", arg);
+		if (n <= 0 || (size_t)n >= sizeof(lh->cmd_buf) - pos)
+			return ZMESH_ERR_NOSPC;
+		pos += (size_t)n;
 	}
 
 	if (hapd_cmd_request(lh, &lh->vaps[slot], lh->cmd_buf,
