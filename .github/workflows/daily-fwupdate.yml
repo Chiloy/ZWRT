@@ -101,8 +101,8 @@ jobs:
           )
           print(f'Installing {len(candidates)} selected feed packages')
           PY
-          # drill is a subpackage of ldns, so the directory scan cannot find it.
-          ./scripts/feeds install drill
+          # Feed directories are named ldns, openssh and mtd-rw.
+          ./scripts/feeds install drill openssh-sftp-server kmod-mtd-rw
           if [ -s /tmp/selected-feed-packages ]; then
             ./scripts/feeds install $(cat /tmp/selected-feed-packages)
           fi
@@ -141,6 +141,13 @@ jobs:
           grep -qx 'CONFIG_TARGET_PROFILE="DEVICE_zte_f7005tv3"' .config
           grep -qx 'CONFIG_PACKAGE_kmod-nnp=y' .config
           grep -qx 'CONFIG_PACKAGE_drill=y' .config
+          for package in openssh-sftp-server kmod-mtd-rw; do
+            grep -qx "CONFIG_PACKAGE_${package}=y" .config || {
+              echo "::error::${package} was dropped by make defconfig"
+              exit 1
+            }
+          done
+          grep -qx 'CONFIG_DROPBEAR_SFTPSERVER=y' .config
           grep -qx 'CONFIG_PACKAGE_ddns-scripts-aliyun=y' .config
           grep -qx 'CONFIG_PACKAGE_luci-app-fwupdate=y' .config
           grep -qx 'CONFIG_PACKAGE_luci-app-prism=y' .config
@@ -366,6 +373,23 @@ jobs:
           test -n "$(find artifacts -maxdepth 1 -name 'luci-app-fwupdate*' -print -quit)"
           test -n "$(find artifacts -maxdepth 1 -name 'luci-app-prism*' -print -quit)"
           test -n "$(find artifacts -maxdepth 1 -name 'luci-theme-carbon*' -print -quit)"
+          manifest="$(find bin/targets/zte/zx279133 -maxdepth 1 -type f -name '*f7005tv3.manifest' -print -quit)"
+          if [ -z "$manifest" ]; then
+            echo "::error::Missing F7005TV3 firmware package manifest"
+            exit 1
+          fi
+          for package in openssh-sftp-server kmod-mtd-rw; do
+            grep -q "^$package - " "$manifest" || {
+              echo "::error::${package} is missing from the F7005TV3 firmware manifest"
+              exit 1
+            }
+            apk="$(find bin -type f -name "${package}-[0-9]*.apk" -print -quit)"
+            if [ -z "$apk" ]; then
+              echo "::error::Missing ${package} APK"
+              exit 1
+            fi
+            cp -v "$apk" artifacts/
+          done
           for pattern in 'luci-app-zmesh-*' 'luci-i18n-zmesh-zh-cn-*' 'zmeshd-[0-9]*' 'zmeshd-ir-*' 'zmesh-ctl-*'; do
             test -n "$(find artifacts -maxdepth 1 -name "${pattern}.apk" -print -quit)" || {
               echo "::error::Missing ${pattern}.apk artifact"
