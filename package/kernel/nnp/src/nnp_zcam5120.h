@@ -45,13 +45,13 @@
 #define NNP_SQM_W0_PON_GEM_OVRD    (1U << 3)
 #define NNP_SQM_W0_NEW_DSCP6_SHIFT 8U
 
-/* `SDT 26` trTCM PLCR: `344.064 MHz` on `ZX279133` vs `pll_2458m / 5` on `ZX279132` (#616) */
+/* `SDT 26` trTCM PLCR: `ppu_clk / 2` (`344.064 MHz` on ZX279133 stock, `500 MHz` on ZX279132 stock) */
 #define NNP_PLCR_CLK_HZ            344064000ULL
-#define NNP_PLCR_CLK_HZ_132        491520000ULL
-#define NNP_PLCR_CLK_HZ_132_G100   471859200ULL /* 2359.296 MHz / 5 on G100 */
+#define NNP_PLCR_CLK_HZ_132        500000000ULL /* pon_core (1000 MHz) / 2 at stock */
+#define NNP_PLCR_CLK_HZ_132_OC1500 750000000ULL /* pon_core (1500 MHz) / 2 at 1.5 GHz OC */
 #define NNP_PLCR_TICK_DIV          62500ULL    /* Matches NNP_PLCR_DEFAULT_DIV (0x280018) */
 #define NNP_PLCR_RATE_DENOM        2752512ULL  /* (344,064,000 * 8) / 1000 */
-#define NNP_PLCR_RATE_DENOM_132    3932160ULL  /* (491,520,000 * 8) / 1000 */
+#define NNP_PLCR_RATE_DENOM_132    4000000ULL  /* (500,000,000 * 8) / 1000 */
 #define NNP_PLCR_TOKENS21_MAX      0x001fffffU /* 21-bit token rate ceiling */
 #define NNP_PLCR_BURST24_MAX       0x00ffffffU /* 24-bit burst byte ceiling */
 
@@ -305,6 +305,8 @@ struct nnp_sqm_dscp_spec {
 #define NNP_WIRETAP_DEFAULT_TAG    0x00004001U /* Safe meta+60/meta+48 capture tag */
 #define NNP_WOE_BA_PUNT_MAGIC_HI   0x574f0000U /* "WO" << 16 | (tid3<<12) | wcid12 */
 
+#define NNP_NNP_SDT1_W0_PUSH_COMP_0703 (1U << 21)
+
 struct nnp_l2_fdb_spec {
 	uint8_t  dmac[6];
 	uint16_t vid12;          /* 0..4094 */
@@ -320,6 +322,7 @@ struct nnp_l2_fdb_spec {
 	bool     is_mc2uc;
 	bool     mc2uc_rewrite_dmac;
 	uint8_t  uc_dmac[6];
+	bool     push_comp_0703; /* Push 4B 0x0703 0x0000 outer tag on companion-LAN egress */
 };
 
 struct nnp_pppoe_sess_spec {
