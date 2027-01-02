@@ -86,15 +86,15 @@ jobs:
                   raise SystemExit(f'Missing TV3 baseline setting: {old}')
               source = source.replace(old, new)
 
-          # Keep Wi-Fi and FTTR defaults; use the ZMesh agent on this image.
+          # Keep Wi-Fi and FTTR defaults; use the ZMesh controller on this image.
           board = Path('target/linux/zte/image/boards/community/zte_g7606v6.mk')
-          board_text = board.read_text().replace('$(ZTE_WIFI_MESH_PACKAGES)', 'zmesh-agent')
+          board_text = board.read_text().replace('$(ZTE_WIFI_MESH_PACKAGES)', 'zmeshd')
           board.write_text(board_text)
           continuation = chr(92) + chr(10)
           board_packages = re.search(r'(?m)^  DEVICE_PACKAGES \+= (.*)$',
                                      board_text.replace(continuation, '')).group(1)
-          excluded = {'prplmesh', 'prplmesh-helper'}
-          packages = (set(board_packages.split()) - excluded) | {'zmesh-agent'}
+          excluded = {'prplmesh', 'prplmesh-helper', 'zmesh-agent'}
+          packages = set(board_packages.split()) - excluded
           lines = source.splitlines()
           for package in sorted(packages | excluded):
               symbol = f'CONFIG_PACKAGE_{package}'
@@ -168,9 +168,8 @@ jobs:
           make defconfig
           grep -qx 'CONFIG_TARGET_zte_zx279133_DEVICE_zte_g7606v6=y' .config
           grep -qx 'CONFIG_TARGET_PROFILE="DEVICE_zte_g7606v6"' .config
-          grep -qx 'CONFIG_PACKAGE_zmesh-agent=y' .config
-          if grep -Eq '^CONFIG_PACKAGE_prplmesh(-helper)?=[ym]$' .config; then
-            echo "::error::prplMesh was selected for the ZMesh firmware"
+          if grep -Eq '^CONFIG_PACKAGE_(prplmesh(-helper)?|zmesh-agent)=[ym]$' .config; then
+            echo "::error::A non-controller mesh package was selected"
             exit 1
           fi
           for package in kmod-mt7915e kmod-mt7916-firmware wpad-openssl zte-wlan-caldata zte-fttrd; do
@@ -419,9 +418,8 @@ jobs:
             echo "::error::Missing G7606V6 firmware package manifest"
             exit 1
           fi
-          grep -q '^zmesh-agent - ' "$manifest"
-          if grep -Eq '^prplmesh(-helper)? - ' "$manifest"; then
-            echo "::error::prplMesh is present in the G7606V6 firmware manifest"
+          if grep -Eq '^(prplmesh(-helper)?|zmesh-agent) - ' "$manifest"; then
+            echo "::error::A non-controller mesh package is present in the G7606V6 firmware manifest"
             exit 1
           fi
           for package in openssh-sftp-server kmod-mtd-rw; do
