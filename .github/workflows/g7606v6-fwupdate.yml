@@ -132,6 +132,13 @@ jobs:
           PY
           # Feed directories are named ldns, openssh and mtd-rw.
           ./scripts/feeds install drill openssh-sftp-server kmod-mtd-rw
+          # prplMesh runs its TLVF generator with the build host's PyYAML.
+          # Register the feed recipe even though python3-yaml isn't in the image.
+          ./scripts/feeds install -p packages python3-yaml
+          if [ ! -f package/feeds/packages/python-yaml/Makefile ]; then
+            echo "::error::The prplMesh host dependency python-yaml/host was not installed from feeds"
+            exit 1
+          fi
           if [ -s /tmp/selected-feed-packages ]; then
             ./scripts/feeds install $(cat /tmp/selected-feed-packages)
           fi
