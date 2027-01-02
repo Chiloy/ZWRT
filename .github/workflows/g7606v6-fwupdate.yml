@@ -1,0 +1,514 @@
+name: G7606V6 firmware build (master)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: g7606v6-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Checkout Chiloy/ZWRT master
+        uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+
+      - name: Merge upstream master into fork master before build
+        id: synced
+        run: |
+          git fetch --no-tags https://github.com/fxfall/ZWRT.git refs/heads/master
+          upstream_commit="$(git rev-parse FETCH_HEAD)"
+          if ! git merge-base --is-ancestor "$upstream_commit" HEAD; then
+            git -c user.name='github-actions[bot]' \
+                -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+                merge --no-edit "$upstream_commit" || {
+              echo "::error::Resolve the merge from fxfall/ZWRT master into Chiloy/ZWRT master before building."
+              exit 1
+            }
+            git push origin HEAD:refs/heads/master
+          fi
+          source_commit="$(git rev-parse HEAD)"
+          echo "Building Chiloy/ZWRT master at $source_commit (upstream fxfall/ZWRT master $upstream_commit)"
+          echo "source_commit=$source_commit" >> "$GITHUB_OUTPUT"
+          echo "upstream_commit=$upstream_commit" >> "$GITHUB_OUTPUT"
+
+      - name: Check upstream NNP build sources
+        run: |
+          for file in \
+            package/kernel/nnp/src/nnp_kmod.c \
+            package/kernel/nnp/src/nnp_abi.h \
+            package/utils/nnp-ctl/src/nnp_ctl_main.c; do
+            if [ ! -s "$file" ]; then
+              echo "::error file=$file::Upstream NNP checkout is missing required build source"
+              exit 1
+            fi
+          done
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential clang flex bison g++ gawk gcc-multilib g++-multilib \
+            gettext git libelf-dev libncurses-dev libssl-dev python3-dev \
+            python3-setuptools rsync swig unzip zlib1g-dev file wget xsltproc
+
+      - name: Cache OpenWrt downloads
+        uses: actions/cache@v4
+        with:
+          path: dl
+          key: zwrt-downloads-${{ runner.os }}-${{ hashFiles('feeds.conf.default') }}
+          restore-keys: |
+            zwrt-downloads-${{ runner.os }}-
+
+      - name: Derive G7606V6 settings from the F7005TV3 package configuration
+        run: |
+          python3 - <<'PYCFG'
+          import re
+          from pathlib import Path
+
+          source = Path('.github/configs/f7005tv3.config').read_text()
+          for old, new in (
+              ('CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005tv3=y',
+               'CONFIG_TARGET_zte_zx279133_DEVICE_zte_g7606v6=y'),
+              ('CONFIG_TARGET_PROFILE="DEVICE_zte_f7005tv3"',
+               'CONFIG_TARGET_PROFILE="DEVICE_zte_g7606v6"'),
+          ):
+              if source.count(old) != 1:
+                  raise SystemExit(f'Missing TV3 baseline setting: {old}')
+              source = source.replace(old, new)
+
+          # Use the upstream board's drivers and Wi-Fi/FTTR packages.
+          board = Path('target/linux/zte/image/boards/community/zte_g7606v6.mk')
+          image = Path('target/linux/zte/image/Makefile')
+          continuation = chr(92) + chr(10)
+          board_packages = re.search(r'(?m)^  DEVICE_PACKAGES \+= (.*)$',
+                                     board.read_text().replace(continuation, '')).group(1)
+          mesh_packages = re.search(r'(?m)^ZTE_WIFI_MESH_PACKAGES := (.*)$',
+                                    image.read_text().replace(continuation, '')).group(1)
+          packages = board_packages.replace('$(ZTE_WIFI_MESH_PACKAGES)', mesh_packages).split()
+          lines = source.splitlines()
+          for package in packages:
+              symbol = f'CONFIG_PACKAGE_{package}'
+              lines = [line for line in lines if not line.startswith(f'{symbol}=')
+                       and line != f'# {symbol} is not set']
+              lines.append(f'{symbol}=y')
+          Path('/tmp/g7606v6.config').write_text(chr(10).join(lines) + chr(10))
+          PYCFG
+
+      - name: Update and install selected feeds
+        run: |
+          ./scripts/feeds update -a
+          python3 - <<'PY'
+          import shutil
+          shutil.rmtree('package/feeds', ignore_errors=True)
+          PY
+          python3 - <<'PY'
+          from pathlib import Path
+
+          config = Path('/tmp/g7606v6.config').read_text().splitlines()
+          excluded = {'rtp2httpd', 'luci-app-rtp2httpd', 'luci-theme-carbon'}
+          selected = {
+              line[len('CONFIG_PACKAGE_'):-2]
+              for line in config
+              if line.startswith('CONFIG_PACKAGE_') and line.endswith(('=y', '=m'))
+          } - excluded
+          candidates = set()
+          for makefile in Path('feeds').glob('*/**/Makefile'):
+              if makefile.parent.name in selected:
+                  candidates.add(makefile.parent.name)
+          Path('/tmp/selected-feed-packages').write_text(
+              '\n'.join(sorted(candidates)) + ('\n' if candidates else '')
+          )
+          print(f'Installing {len(candidates)} selected feed packages')
+          PY
+          # Feed directories are named ldns, openssh and mtd-rw.
+          ./scripts/feeds install drill openssh-sftp-server kmod-mtd-rw
+          if [ -s /tmp/selected-feed-packages ]; then
+            ./scripts/feeds install $(cat /tmp/selected-feed-packages)
+          fi
+
+      - name: Fetch Carbon theme
+        run: |
+          mkdir -p package/utils/luci-theme-carbon
+          curl -fL --retry 3 --retry-delay 5 \
+            https://api.github.com/repos/mrjoechen/luci-theme-carbon/tarball/main \
+            | tar -xz -C package/utils/luci-theme-carbon --strip-components=1
+          test -f package/utils/luci-theme-carbon/Makefile
+
+      - name: Apply local G7606V6 configuration
+        run: |
+          cp /tmp/g7606v6.config .config
+          python3 - <<'PY'
+          from pathlib import Path
+
+          config = Path('.config')
+          lines = config.read_text().splitlines()
+          excluded = {'rtp2httpd', 'luci-app-rtp2httpd', 'luci-theme-carbon'}
+          lines = [line for line in lines if not any(
+              line.startswith(f'CONFIG_PACKAGE_{name}=') or
+              line.startswith(f'# CONFIG_PACKAGE_{name} is not set')
+              for name in excluded
+          )]
+          lines.extend([
+              '# CONFIG_PACKAGE_rtp2httpd is not set',
+              '# CONFIG_PACKAGE_luci-app-rtp2httpd is not set',
+              'CONFIG_PACKAGE_luci-theme-carbon=y',
+          ])
+          config.write_text('\n'.join(lines) + '\n')
+          PY
+          make defconfig
+          grep -qx 'CONFIG_TARGET_zte_zx279133_DEVICE_zte_g7606v6=y' .config
+          grep -qx 'CONFIG_TARGET_PROFILE="DEVICE_zte_g7606v6"' .config
+          for package in kmod-mt7915e kmod-mt7916-firmware wpad-openssl zte-wlan-caldata zte-fttrd; do
+            grep -qx "CONFIG_PACKAGE_${package}=y" .config || {
+              echo "::error::Required G7606V6 package missing: $package"
+              exit 1
+            }
+          done
+          grep -qx 'CONFIG_PACKAGE_kmod-nnp=y' .config
+          grep -qx 'CONFIG_PACKAGE_drill=y' .config
+          for package in openssh-sftp-server kmod-mtd-rw; do
+            grep -qx "CONFIG_PACKAGE_${package}=y" .config || {
+              echo "::error::${package} was dropped by make defconfig"
+              exit 1
+            }
+          done
+          grep -qx 'CONFIG_DROPBEAR_SFTPSERVER=y' .config
+          grep -qx 'CONFIG_PACKAGE_ddns-scripts-aliyun=y' .config
+          grep -qx 'CONFIG_PACKAGE_luci-app-fwupdate=y' .config
+          grep -qx 'CONFIG_PACKAGE_luci-app-prism=y' .config
+          if grep -Eq '^CONFIG_PACKAGE_sing-box=([ym])$' .config; then
+            echo "::error::The standard sing-box package must stay disabled; Prism bundles the ZTE core."
+            exit 1
+          fi
+          grep -qx 'CONFIG_PACKAGE_rpcd=y' .config
+          if grep -Eq '^CONFIG_PACKAGE_(luci-app-homeproxy|luci-i18n-homeproxy-[^=]+)=([ym])$' .config; then
+            echo "::error::HomeProxy is still selected"
+            exit 1
+          fi
+          grep -qx 'CONFIG_PACKAGE_luci-app-wol=y' .config
+          grep -qx 'CONFIG_PACKAGE_luci-i18n-wol-zh-cn=y' .config
+          grep -qx 'CONFIG_PACKAGE_etherwake=y' .config
+          grep -qx 'CONFIG_PACKAGE_luci-theme-carbon=y' .config
+          if grep -Eq '^CONFIG_PACKAGE_luci-theme-design=([ym])$' .config; then
+            echo "::error::The Design theme is still selected"
+            exit 1
+          fi
+          for package in luci-app-zmesh luci-i18n-zmesh-zh-cn zmeshd zmeshd-ir zmesh-ctl; do
+            grep -qx "CONFIG_PACKAGE_${package}=y" .config || {
+              echo "::error::ZMesh package ${package} is missing from .config"
+              exit 1
+            }
+          done
+          grep -qx 'CONFIG_ZMESH_BUILD_FULL=y' .config
+          ! grep -qx 'CONFIG_PACKAGE_rtp2httpd=y' .config
+          ! grep -qx 'CONFIG_PACKAGE_luci-app-rtp2httpd=y' .config
+
+      - name: Default Prism to the bundled sing-box core
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          config = Path('package/fxfall/luci-app-prism/root/etc/config/prism')
+          content, count = re.subn(
+              r"(?m)^([ \t]*option core_type )'[^']+'$",
+              r"\g<1>'singbox'",
+              config.read_text(),
+          )
+          if count != 1:
+              raise SystemExit('Expected one Prism core_type setting')
+          config.write_text(content)
+          PY
+
+      - name: Bundle upstream author's ZTE sing-box core
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import gzip
+          import hashlib
+          import json
+          import os
+          import re
+          import stat
+          import urllib.request
+          from pathlib import Path
+          from urllib.parse import urlparse
+
+          repository = 'v62p7w24s9-pixel/sing-box-zte'
+          api_url = f'https://api.github.com/repos/{repository}/releases/latest'
+          api_headers = {
+              'Accept': 'application/vnd.github+json',
+              'X-GitHub-Api-Version': '2022-11-28',
+          }
+          if os.environ.get('GITHUB_TOKEN'):
+              api_headers['Authorization'] = f"Bearer {os.environ['GITHUB_TOKEN']}"
+          request = urllib.request.Request(api_url, headers=api_headers)
+          with urllib.request.urlopen(request, timeout=30) as response:
+              release = json.load(response)
+
+          asset_pattern = re.compile(r'^sing-box-linux-arm64-[^/]+\.gz$')
+          assets = {asset['name']: asset for asset in release.get('assets', [])}
+          candidates = [name for name in assets if asset_pattern.fullmatch(name)]
+          if len(candidates) != 1 or 'SHA256SUMS' not in assets:
+              raise SystemExit('Latest sing-box-zte release lacks one ARM64 gzip asset or SHA256SUMS')
+
+          core_name = candidates[0]
+          core_url = assets[core_name]['browser_download_url']
+          sums_url = assets['SHA256SUMS']['browser_download_url']
+          for url in (core_url, sums_url):
+              parsed = urlparse(url)
+              if parsed.scheme != 'https' or parsed.hostname != 'github.com' or not parsed.path.startswith(f'/{repository}/releases/download/'):
+                  raise SystemExit(f'Refusing unexpected release asset URL: {url}')
+
+          def download(url):
+              with urllib.request.urlopen(url, timeout=120) as response:
+                  return response.read(64 * 1024 * 1024 + 1)
+
+          compressed = download(core_url)
+          checksums = download(sums_url)
+          if len(compressed) > 64 * 1024 * 1024 or len(checksums) > 1024 * 1024:
+              raise SystemExit('Release asset exceeds expected size')
+          expected = None
+          for line in checksums.decode('utf-8').splitlines():
+              fields = line.strip().split()
+              if len(fields) == 2 and fields[1].lstrip('*') == core_name:
+                  expected = fields[0].lower()
+                  break
+          if not expected or hashlib.sha256(compressed).hexdigest() != expected:
+              raise SystemExit(f'SHA-256 verification failed for {core_name}')
+
+          core = gzip.decompress(compressed)
+          if len(core) < 64 or core[:4] != b'\x7fELF' or core[4] != 2 or core[5] != 1 or core[18:20] != b'\xb7\x00':
+              raise SystemExit(f'{core_name} is not a little-endian AArch64 ELF executable')
+
+          destination = Path('files/etc/prism/core/sing-box')
+          destination.parent.mkdir(parents=True, exist_ok=True)
+          destination.write_bytes(core)
+          destination.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IXUSR | stat.S_IRGRP | stat.S_IXGRP | stat.S_IROTH | stat.S_IXOTH)
+          print(f"Bundled {repository} {release['tag_name']} as {destination} ({len(core)} bytes)")
+          PY
+
+      - name: Bundle the Prism MetaCubeXD control panel
+        run: |
+          version=v1.281.1
+          archive="$(mktemp)"
+          trap 'rm -f "$archive"' EXIT
+          curl -fsSL --retry 3 --max-time 120 \
+            "https://github.com/MetaCubeX/metacubexd/releases/download/${version}/compressed-dist.tgz" \
+            -o "$archive"
+          echo "fc9da9bdeebfad817584379cb955d38188417a961e3ba2f0a345de1cdf9b0b1e  $archive" | sha256sum -c -
+          ui=files/etc/prism/ui
+          mkdir -p "$ui"
+          tar -xzf "$archive" --no-same-owner -C "$ui"
+          # Match Prism's slim UI installer.
+          find "$ui" -type f \( -iname '*.woff2' -o -iname '*.woff' -o -iname '*.ttf' -o -iname '*.otf' \) -delete
+          test -s "$ui/index.html"
+          # The core serves the UI and the Clash API on the same origin.
+          sed -i "s/defaultBackendURL: ''/defaultBackendURL: window.location.origin/" "$ui/config.js"
+          grep -Fq 'defaultBackendURL: window.location.origin' "$ui/config.js"
+          curl -fsSL --retry 3 --max-time 60 \
+            "https://raw.githubusercontent.com/MetaCubeX/metacubexd/${version}/LICENSE" \
+            -o "$ui/LICENSE"
+
+      - name: Make Carbon the default theme in the firmware
+        run: |
+          mkdir -p files/etc/uci-defaults
+          cat > files/etc/uci-defaults/zz-carbon-default <<'EOF'
+          #!/bin/sh
+          uci -q delete luci.themes.Design
+          uci -q set luci.themes.Carbon=/luci-static/carbon
+          uci -q set luci.main.mediaurlbase=/luci-static/carbon
+          uci -q commit luci
+          exit 0
+          EOF
+          chmod 0755 files/etc/uci-defaults/zz-carbon-default
+
+      - name: Create HTTP playlist directory on boot
+        run: |
+          mkdir -p files/etc/uci-defaults
+          cat > files/etc/uci-defaults/zz-iptv-http-dir <<'EOF'
+          #!/bin/sh
+          mkdir -p /www/iptv
+          chmod 0755 /www/iptv
+          grep -qxF '/www/iptv/' /etc/sysupgrade.conf 2>/dev/null || \
+            echo '/www/iptv/' >> /etc/sysupgrade.conf
+          exit 0
+          EOF
+          chmod 0755 files/etc/uci-defaults/zz-iptv-http-dir
+
+      - name: Set fwupdate repository for this build
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          config = Path('package/utils/fwupdate/files/fwupdate.config')
+          source = Path('package/utils/fwupdate/files/fwupdate.uc')
+          config_text = config.read_text()
+          source_text = source.read_text()
+          new_repo = "Chiloy/ZWRT"
+          config_text, config_count = re.subn(
+              r"(?m)^(\s*option repo )'[^']*'$",
+              lambda m: f"{m.group(1)}'{new_repo}'", config_text, count=1)
+          source_text, source_count = re.subn(
+              r"(?m)^const DEFAULT_REPO = '[^']*';$",
+              f"const DEFAULT_REPO = '{new_repo}';", source_text, count=1)
+          assert config_count == 1 and source_count == 1
+          config.write_text(config_text)
+          release_scan = "if (rel.draft || rel.prerelease)"
+          if source_text.count(release_scan) != 1:
+              raise SystemExit("Expected one fwupdate release scan")
+          source_text = source_text.replace(
+              release_scan,
+              "if (rel.draft || rel.prerelease || "
+              "(cfg.repo == 'Chiloy/ZWRT' && !match(rel.tag_name || '', /^g7606v6-nnp-/)))",
+              1,
+          )
+          source.write_text(source_text)
+          PY
+          mkdir -p files/etc/uci-defaults
+          cat > files/etc/uci-defaults/zz-fwupdate-repo <<'EOF'
+          #!/bin/sh
+          current="$(uci -q get fwupdate.main.repo)"
+          case "$current" in
+            ''|cnjn/immortalwrt)
+              uci -q set fwupdate.main.repo=Chiloy/ZWRT
+              uci -q commit fwupdate
+              ;;
+          esac
+          exit 0
+          EOF
+          chmod 0755 files/etc/uci-defaults/zz-fwupdate-repo
+
+      - name: Compile firmware from local configuration
+        run: make -j"$(nproc)" V=s
+
+      - name: Collect firmware and package artifacts
+        run: |
+          mkdir -p artifacts
+          find bin/targets/zte/zx279133 -maxdepth 1 -type f -name '*g7606v6*sysupgrade*' \
+            -exec cp -v {} artifacts/ \;
+          find bin/targets/zte/zx279133 -maxdepth 1 -type f -name '*g7606v6*initramfs*.itb' -exec cp -v {} artifacts/ \;
+          find bin/packages -type f \( -name 'luci-app-fwupdate*.apk' \
+            -o -name 'luci-app-prism*.apk' -o -name 'luci-theme-carbon*.apk' \
+            -o -name 'luci-app-zmesh-*.apk' -o -name 'luci-i18n-zmesh-zh-cn-*.apk' \
+            -o -name 'zmeshd-[0-9]*.apk' -o -name 'zmeshd-ir-*.apk' -o -name 'zmesh-ctl-*.apk' \) \
+            -exec cp -v {} artifacts/ \;
+          test -n "$(find artifacts -maxdepth 1 -name '*g7606v6*sysupgrade*' -print -quit)"
+          test -n "$(find artifacts -maxdepth 1 -name 'luci-app-fwupdate*' -print -quit)"
+          test -n "$(find artifacts -maxdepth 1 -name 'luci-app-prism*' -print -quit)"
+          test -n "$(find artifacts -maxdepth 1 -name 'luci-theme-carbon*' -print -quit)"
+          manifest="$(find bin/targets/zte/zx279133 -maxdepth 1 -type f -name '*g7606v6.manifest' -print -quit)"
+          if [ -z "$manifest" ]; then
+            echo "::error::Missing G7606V6 firmware package manifest"
+            exit 1
+          fi
+          for package in openssh-sftp-server kmod-mtd-rw; do
+            grep -q "^$package - " "$manifest" || {
+              echo "::error::${package} is missing from the G7606V6 firmware manifest"
+              exit 1
+            }
+            apk="$(find bin -type f -name "${package}-[0-9]*.apk" -print -quit)"
+            if [ -z "$apk" ]; then
+              echo "::error::Missing ${package} APK"
+              exit 1
+            fi
+            cp -v "$apk" artifacts/
+          done
+          for pattern in 'luci-app-zmesh-*' 'luci-i18n-zmesh-zh-cn-*' 'zmeshd-[0-9]*' 'zmeshd-ir-*' 'zmesh-ctl-*'; do
+            test -n "$(find artifacts -maxdepth 1 -name "${pattern}.apk" -print -quit)" || {
+              echo "::error::Missing ${pattern}.apk artifact"
+              exit 1
+            }
+          done
+
+      - name: Upload firmware and packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: g7606v6-nnp-firmware-${{ github.run_number }}-${{ github.run_attempt }}
+          path: artifacts/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish NNP release for fwupdate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_COMMIT: ${{ steps.synced.outputs.source_commit }}
+          UPSTREAM_COMMIT: ${{ steps.synced.outputs.upstream_commit }}
+        run: |
+          revision="$(./scripts/getver.sh)"
+          case "$revision" in
+            r[0-9]*-[0-9a-f]*) ;;
+            *) echo "Unexpected firmware revision: $revision" >&2; exit 1 ;;
+          esac
+          image="$(find bin/targets/zte/zx279133 -maxdepth 1 -type f -name '*g7606v6*sysupgrade.bin' -print -quit)"
+          test -n "$image"
+          # Match the zte,g7606v6 board name in fwupdate auto detection.
+          asset="zte_g7606v6-sysupgrade-${revision}.bin"
+          cp "$image" "$asset"
+          sha256sum "$asset" > "${asset}.sha256"
+          tag="g7606v6-nnp-${revision}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+
+          max_attempts=5
+          for attempt in $(seq 1 "$max_attempts"); do
+            echo "Creating release (attempt ${attempt}/${max_attempts})..."
+            if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+               gh release create "$tag" \
+                 --repo "$GITHUB_REPOSITORY" \
+                 --target "$SOURCE_COMMIT" \
+                 --title "ZTE ZXHN G7606V6 nnp ${revision}" \
+                 --notes "Chiloy/ZWRT master: ${SOURCE_COMMIT}. Upstream fxfall/ZWRT master: ${UPSTREAM_COMMIT}. Firmware revision: ${revision}." \
+                 --latest=false; then
+              break
+            fi
+            if [ "$attempt" -eq "$max_attempts" ]; then
+              echo "::error::Failed to create GitHub release after ${max_attempts} attempts."
+              exit 1
+            fi
+            echo "Release creation failed, retrying in $((attempt * 5))s..."
+            sleep $((attempt * 5))
+          done
+
+          for attempt in $(seq 1 "$max_attempts"); do
+            echo "Uploading release assets (attempt ${attempt}/${max_attempts})..."
+            if gh release upload "$tag" "$asset" "${asset}.sha256" \
+              --clobber \
+              --repo "$GITHUB_REPOSITORY"; then
+              break
+            fi
+            if [ "$attempt" -eq "$max_attempts" ]; then
+              echo "::error::Failed to upload release assets after ${max_attempts} attempts."
+              exit 1
+            fi
+            echo "Asset upload failed, retrying in $((attempt * 5))s..."
+            sleep $((attempt * 5))
+          done
+
+          digest=""
+          for attempt in $(seq 1 "$max_attempts"); do
+            echo "Verifying asset SHA-256 digest (attempt ${attempt}/${max_attempts})..."
+            digest="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${tag}" \
+              --jq '.assets[] | select(.name | endswith(".bin")) | .digest' 2>/dev/null || true)"
+            case "$digest" in
+              sha256:????????????????????????????????????????????????????????????????)
+                break
+                ;;
+            esac
+            if [ "$attempt" -eq "$max_attempts" ]; then
+              echo "::error::GitHub did not return a valid firmware SHA-256 asset digest after ${max_attempts} attempts (got: '${digest}')"
+              exit 1
+            fi
+            echo "Digest not ready or API failed (got: '${digest}'), retrying in $((attempt * 5))s..."
+            sleep $((attempt * 5))
+          done

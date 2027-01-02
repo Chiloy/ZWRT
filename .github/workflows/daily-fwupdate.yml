@@ -51,7 +51,7 @@ jobs:
         run: |
           for file in \
             package/kernel/nnp/src/nnp_kmod.c \
-            package/kernel/nnp/src/nnp_gen_hw_abi.h \
+            package/kernel/nnp/src/nnp_abi.h \
             package/utils/nnp-ctl/src/nnp_ctl_main.c; do
             if [ ! -s "$file" ]; then
               echo "::error file=$file::Upstream NNP checkout is missing required build source"
