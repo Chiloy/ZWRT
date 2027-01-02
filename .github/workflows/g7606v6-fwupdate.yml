@@ -86,21 +86,21 @@ jobs:
                   raise SystemExit(f'Missing TV3 baseline setting: {old}')
               source = source.replace(old, new)
 
-          # Use the upstream board's drivers and Wi-Fi/FTTR packages.
+          # Keep Wi-Fi and FTTR defaults; use the ZMesh agent on this image.
           board = Path('target/linux/zte/image/boards/community/zte_g7606v6.mk')
-          image = Path('target/linux/zte/image/Makefile')
+          board_text = board.read_text().replace('$(ZTE_WIFI_MESH_PACKAGES)', 'zmesh-agent')
+          board.write_text(board_text)
           continuation = chr(92) + chr(10)
           board_packages = re.search(r'(?m)^  DEVICE_PACKAGES \+= (.*)$',
-                                     board.read_text().replace(continuation, '')).group(1)
-          mesh_packages = re.search(r'(?m)^ZTE_WIFI_MESH_PACKAGES := (.*)$',
-                                    image.read_text().replace(continuation, '')).group(1)
-          packages = board_packages.replace('$(ZTE_WIFI_MESH_PACKAGES)', mesh_packages).split()
+                                     board_text.replace(continuation, '')).group(1)
+          excluded = {'prplmesh', 'prplmesh-helper'}
+          packages = (set(board_packages.split()) - excluded) | {'zmesh-agent'}
           lines = source.splitlines()
-          for package in packages:
+          for package in sorted(packages | excluded):
               symbol = f'CONFIG_PACKAGE_{package}'
               lines = [line for line in lines if not line.startswith(f'{symbol}=')
                        and line != f'# {symbol} is not set']
-              lines.append(f'{symbol}=y')
+              lines.append(f'# {symbol} is not set' if package in excluded else f'{symbol}=y')
           Path('/tmp/g7606v6.config').write_text(chr(10).join(lines) + chr(10))
           PYCFG
 
@@ -132,13 +132,6 @@ jobs:
           PY
           # Feed directories are named ldns, openssh and mtd-rw.
           ./scripts/feeds install drill openssh-sftp-server kmod-mtd-rw
-          # prplMesh runs its TLVF generator with the build host's PyYAML.
-          # Register the feed recipe even though python3-yaml isn't in the image.
-          ./scripts/feeds install -p packages python3-yaml
-          if [ ! -f package/feeds/packages/python-yaml/Makefile ]; then
-            echo "::error::The prplMesh host dependency python-yaml/host was not installed from feeds"
-            exit 1
-          fi
           if [ -s /tmp/selected-feed-packages ]; then
             ./scripts/feeds install $(cat /tmp/selected-feed-packages)
           fi
@@ -175,6 +168,11 @@ jobs:
           make defconfig
           grep -qx 'CONFIG_TARGET_zte_zx279133_DEVICE_zte_g7606v6=y' .config
           grep -qx 'CONFIG_TARGET_PROFILE="DEVICE_zte_g7606v6"' .config
+          grep -qx 'CONFIG_PACKAGE_zmesh-agent=y' .config
+          if grep -Eq '^CONFIG_PACKAGE_prplmesh(-helper)?=[ym]$' .config; then
+            echo "::error::prplMesh was selected for the ZMesh firmware"
+            exit 1
+          fi
           for package in kmod-mt7915e kmod-mt7916-firmware wpad-openssl zte-wlan-caldata zte-fttrd; do
             grep -qx "CONFIG_PACKAGE_${package}=y" .config || {
               echo "::error::Required G7606V6 package missing: $package"
@@ -419,6 +417,11 @@ jobs:
           manifest="$(find bin/targets/zte/zx279133 -maxdepth 1 -type f -name '*g7606v6.manifest' -print -quit)"
           if [ -z "$manifest" ]; then
             echo "::error::Missing G7606V6 firmware package manifest"
+            exit 1
+          fi
+          grep -q '^zmesh-agent - ' "$manifest"
+          if grep -Eq '^prplmesh(-helper)? - ' "$manifest"; then
+            echo "::error::prplMesh is present in the G7606V6 firmware manifest"
             exit 1
           fi
           for package in openssh-sftp-server kmod-mtd-rw; do
